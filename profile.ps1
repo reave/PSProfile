@@ -88,18 +88,99 @@ filter __oh-my-posh_escapeStringWithSpecialChars {
 
 <#
 .SYNOPSIS
+    Fills in the parts of a profile config that are missing.
+.DESCRIPTION
+    Reading a property that doesn't exist throws under strict mode. This adds every key the
+    profile reads: empty lists for missing sections, and $null for missing settings and for
+    missing fields of Modules, Packages, Aliases and NativeCompletions entries. Keys that are
+    already there keep their values.
+.PARAMETER Config
+    The config to complete, or $null for an empty one.
+.EXAMPLE
+    Add-PSProfileConfigDefault -Config $config
+.OUTPUTS
+    System.Management.Automation.PSCustomObject
+#>
+function Add-PSProfileConfigDefault {
+    [CmdletBinding()]
+    [OutputType([PSCustomObject])]
+    param(
+        [AllowNull()]
+        [object]$Config
+    )
+
+    function Add-MissingProperty {
+        <#
+        .SYNOPSIS
+            Adds properties that an object doesn't have, with the value $null.
+        .PARAMETER InputObject
+            The object to change.
+        .PARAMETER Name
+            The properties it should have.
+        .EXAMPLE
+            Add-MissingProperty -InputObject $config -Name 'settings'
+        #>
+        param([object]$InputObject, [string[]]$Name)
+
+        foreach ($propertyName in $Name) {
+            if (-not $InputObject.PSObject.Properties[$propertyName]) {
+                $InputObject | Add-Member -MemberType NoteProperty -Name $propertyName -Value $null
+            }
+        }
+    }
+
+    if ($Config -isnot [System.Management.Automation.PSCustomObject]) { $Config = [PSCustomObject]@{} }
+
+    $entryFields = @{
+        Aliases = 'Name', 'Value', 'Description'
+        Modules = 'Name', 'OS', 'PSVersionMajor', 'PSVersionMajorMax'
+        Packages = 'Name', 'Id', 'Source'
+        NativeCompletions = 'Name', 'GenerateCommand'
+    }
+    Add-MissingProperty -InputObject $Config -Name (@('settings') + $entryFields.Keys)
+    foreach ($section in $entryFields.Keys) {
+        $Config.$section = @($Config.$section | Where-Object { $_ -is [System.Management.Automation.PSCustomObject] })
+        foreach ($entry in $Config.$section) { Add-MissingProperty -InputObject $entry -Name $entryFields[$section] }
+    }
+
+    if ($Config.settings -isnot [System.Management.Automation.PSCustomObject]) {
+        $Config.settings = [PSCustomObject]@{}
+    }
+    $settings = $Config.settings
+    Add-MissingProperty -InputObject $settings -Name @(
+        'MaximumHistoryCount', 'ErrorView', 'StrictModeVersion', 'ModuleAutoLoadingPreference', 'TelemetryOptOut'
+        'OneDrivePath', 'PoshTheme', 'ShowWindowTitle', 'ShowSplashScreen', 'SplashCommand', 'ShowElevatedWarning'
+        'RunUpdateHelpOnElevated', 'ShowPSVersionBanner', 'DefaultParameterValues', 'PSReadLine'
+    )
+    if ($settings.SplashCommand -isnot [System.Management.Automation.PSCustomObject]) {
+        $settings.SplashCommand = [PSCustomObject]@{}
+    }
+    Add-MissingProperty -InputObject $settings.SplashCommand -Name 'Windows', 'MacOS', 'Linux'
+    if ($settings.PSReadLine -is [System.Management.Automation.PSCustomObject]) {
+        Add-MissingProperty -InputObject $settings.PSReadLine -Name @(
+            'PredictionSource', 'PredictionViewStyle', 'EditMode', 'HistorySearchArrowKeys'
+            'FilterSecretsFromHistory', 'Colors'
+        )
+    }
+    return $Config
+}
+
+<#
+.SYNOPSIS
     Loads the PSProfile JSON configuration.
 .DESCRIPTION
     Looks for a personal config at assets\config\config.json, relative to this
     profile script's directory. If it isn't present, falls back to the checked-in
-    assets\config\sample-config.json template and emits a warning. Returns $null
-    if neither file exists or the JSON fails to parse, so callers should treat
-    every setting as optional and supply a default.
+    assets\config\sample-config.json template and emits a warning.
+
+    Every key is optional. Missing sections come back empty and missing settings
+    come back as $null, so callers can read any known key under strict mode. If no
+    file exists or the JSON fails to parse, the whole config comes back that way.
 .EXAMPLE
     $config = Get-PSProfileConfig
     $config.settings.MaximumHistoryCount
 .OUTPUTS
-    System.Management.Automation.PSCustomObject, or $null if no config could be loaded.
+    System.Management.Automation.PSCustomObject
 .NOTES
     Copy sample-config.json to config.json and edit it to customize this profile.
     config.json is gitignored so personal paths never get committed.
@@ -118,17 +199,18 @@ function Get-PSProfileConfig {
             "Copy sample-config.json to config.json and adjust it for your machine.")
     }
 
-    if (-not (Test-Path -Path $path)) {
+    $config = $null
+    if (Test-Path -Path $path) {
+        try {
+            $config = Get-Content -Path $path -Raw | ConvertFrom-Json
+        } catch {
+            Write-Error "Failed to load profile config from $path`: $_"
+        }
+    } else {
         Write-Warning "No profile config found at $path - continuing with built-in defaults."
-        return $null
     }
 
-    try {
-        return Get-Content -Path $path -Raw | ConvertFrom-Json
-    } catch {
-        Write-Error "Failed to load profile config from $path`: $_"
-        return $null
-    }
+    return Add-PSProfileConfigDefault -Config $config
 }
 
 <#
@@ -185,7 +267,7 @@ Set-Variable -Name PSProfileVersion -Value $PSProfileVersion -Scope Global
 #- Point out a config.json made from an older sample, which may be missing newer settings.
 $parsedSampleVersion = $null
 $parsedConfigVersion = $null
-$configVersionProperty = if ($PSProfileConfig) { $PSProfileConfig.PSObject.Properties['version'] } else { $null }
+$configVersionProperty = $PSProfileConfig.PSObject.Properties['version']
 if ((Test-Path -Path (Join-Path $PSScriptRoot 'assets\config\config.json')) -and
     [version]::TryParse($PSProfileVersion, [ref]$parsedSampleVersion)) {
     $configVersionText = if ($configVersionProperty) { [string]$configVersionProperty.Value } else { '' }
@@ -235,12 +317,16 @@ foreach ($function in $functions) {
 }
 
 #- Dot Source Private Functions (assets\private\<windows|macos|linux>\*.ps1)
-$functions = Get-ChildItem -Path "$PSScriptRoot\assets\private\$OSFolder\*.ps1" -ErrorAction SilentlyContinue
+#- history.ps1 binds keys rather than defining functions; the PSReadLine section below loads it.
+$functions = Get-ChildItem -Path "$PSScriptRoot\assets\private\$OSFolder\*.ps1" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ne 'history.ps1' }
 foreach ($function in $functions) {
     try { . $function.FullName }
     catch { Write-Error -Message "Failed to import $($function.Name)" }
 }
 
+# Module autoloading may be off, and the version banner uses Get-ExecutionPolicy from this module.
+Import-Module -Name Microsoft.PowerShell.Security -ErrorAction SilentlyContinue
 Enable-Tls12
 Initialize-HomebrewPath
 $IsInteractiveShell = Test-InteractiveShell
@@ -270,11 +356,9 @@ if ($configuredOneDrivePath -and (Test-Path -Path $configuredOneDrivePath -Error
 $moduleImportMutex = [System.Threading.Mutex]::new($false, 'PSProfile-ModuleImport')
 foreach ($module in $PSProfileConfig.Modules) {
     if (-not (Test-PSProfileOSMatch -OSField $module.OS)) { continue }
-    # Read optional fields through PSObject.Properties: a missing property throws under strict mode.
-    $minMajor = $module.PSObject.Properties['PSVersionMajor']
-    $maxMajor = $module.PSObject.Properties['PSVersionMajorMax']
-    if ($minMajor -and $minMajor.Value -and $PSVersionTable.PSVersion.Major -lt [int]$minMajor.Value) { continue }
-    if ($maxMajor -and $maxMajor.Value -and $PSVersionTable.PSVersion.Major -gt [int]$maxMajor.Value) { continue }
+    $psMajor = $PSVersionTable.PSVersion.Major
+    if ($module.PSVersionMajor -and $psMajor -lt [int]$module.PSVersionMajor) { continue }
+    if ($module.PSVersionMajorMax -and $psMajor -gt [int]$module.PSVersionMajorMax) { continue }
 
     if (Get-Module -Name $module.Name -ListAvailable -ErrorAction SilentlyContinue) {
         $hasImportMutex = $false
@@ -412,38 +496,54 @@ foreach ($alias in $PSProfileConfig.Aliases) {
 # PSReadLine
 #---------------------------------------------------------------
 $readlineConfig = $PSProfileSettings.PSReadLine
-if ($IsInteractiveShell -and $readlineConfig -and
-    (Get-Module -Name PSReadLine -ListAvailable -ErrorAction SilentlyContinue)) {
-    # Wrapped in try/catch: PredictionSource/PredictionViewStyle throw when the host
-    # doesn't support virtual terminal processing (redirected output, some remote/CI shells).
+if ($IsInteractiveShell -and (Get-Module -Name PSReadLine -ListAvailable -ErrorAction SilentlyContinue)) {
+    # Module autoloading may be off, so load it before using it.
+    if (-not (Get-Module -Name PSReadLine)) { Import-Module -Name PSReadLine -ErrorAction SilentlyContinue }
+
+    # Setting EditMode resets every key binding, so it comes before anything that binds a key.
     try {
-        if ($readlineConfig.PredictionSource) {
-            Set-PSReadLineOption -PredictionSource $readlineConfig.PredictionSource -ErrorAction Stop
+        if ($readlineConfig -and $readlineConfig.EditMode) {
+            Set-PSReadLineOption -EditMode $readlineConfig.EditMode -ErrorAction Stop
         }
-        if ($readlineConfig.PredictionViewStyle) {
-            Set-PSReadLineOption -PredictionViewStyle $readlineConfig.PredictionViewStyle -ErrorAction Stop
-        }
-        if ($readlineConfig.EditMode) { Set-PSReadLineOption -EditMode $readlineConfig.EditMode -ErrorAction Stop }
-        if ($readlineConfig.HistorySearchArrowKeys) {
-            Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward -ErrorAction Stop
-            Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward -ErrorAction Stop
-        }
-        if ($readlineConfig.FilterSecretsFromHistory) {
-            # Keeps lines that look like they contain a secret out of PSReadLine's
-            # plaintext on-disk history file. Doesn't stop the command from running.
-            Set-PSReadLineOption -AddToHistoryHandler {
-                param([string]$line)
-                $line -notmatch '(?i)(password|secret|token|apikey|connectionstring)'
-            } -ErrorAction Stop
-        }
-        if ($readlineConfig.Colors) {
-            $colorTable = @{}
-            foreach ($colorProperty in $readlineConfig.Colors.PSObject.Properties) {
-                $colorTable[$colorProperty.Name] = $colorProperty.Value
+    } catch { Write-Warning "Skipping PSReadLine's EditMode: $_" }
+
+    try { . "$PSScriptRoot\assets\private\$OSFolder\history.ps1" }
+    catch { Write-Error -Message "Failed to import history.ps1: $_" }
+
+    if ($readlineConfig) {
+        # On their own, because they throw when the host doesn't support virtual terminal processing
+        # (redirected output, some remote/CI shells) or when PSReadLine is older than 2.2.
+        try {
+            if ($readlineConfig.PredictionSource) {
+                Set-PSReadLineOption -PredictionSource $readlineConfig.PredictionSource -ErrorAction Stop
             }
-            Set-PSReadLineOption -Colors $colorTable -ErrorAction Stop
-        }
-    } catch { Write-Verbose "Skipping PSReadLine configuration: $_" }
+            if ($readlineConfig.PredictionViewStyle) {
+                Set-PSReadLineOption -PredictionViewStyle $readlineConfig.PredictionViewStyle -ErrorAction Stop
+            }
+        } catch { Write-Verbose "Skipping PSReadLine predictions: $_" }
+
+        try {
+            if ($readlineConfig.HistorySearchArrowKeys) {
+                Set-PSReadLineKeyHandler -Key UpArrow -Function HistorySearchBackward -ErrorAction Stop
+                Set-PSReadLineKeyHandler -Key DownArrow -Function HistorySearchForward -ErrorAction Stop
+            }
+            if ($readlineConfig.FilterSecretsFromHistory) {
+                # Keeps lines that look like they contain a secret out of PSReadLine's
+                # plaintext on-disk history file. Doesn't stop the command from running.
+                Set-PSReadLineOption -AddToHistoryHandler {
+                    param([string]$line)
+                    $line -notmatch '(?i)(password|secret|token|apikey|connectionstring)'
+                } -ErrorAction Stop
+            }
+            if ($readlineConfig.Colors) {
+                $colorTable = @{}
+                foreach ($colorProperty in $readlineConfig.Colors.PSObject.Properties) {
+                    $colorTable[$colorProperty.Name] = $colorProperty.Value
+                }
+                Set-PSReadLineOption -Colors $colorTable -ErrorAction Stop
+            }
+        } catch { Write-Verbose "Skipping PSReadLine configuration: $_" }
+    }
 }
 
 #---------------------------------------------------------------
