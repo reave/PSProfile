@@ -12,7 +12,6 @@
 param()
 
 $ErrorActionPreference = 'Stop'
-Import-Module -Name PSScriptAnalyzer -MinimumVersion 1.25.0
 
 $root = Split-Path -Path $PSScriptRoot -Parent
 $settings = Join-Path $root 'PSScriptAnalyzerSettings.psd1'
@@ -20,22 +19,50 @@ $files = Get-ChildItem -Path $root -Recurse -Filter '*.ps1' |
     Where-Object { $_.FullName -notmatch '[\\/](macos|linux|native)[\\/]' } |
     Where-Object { -not (Select-String -LiteralPath $_.FullName -Pattern '^# License ' -Quiet) }
 
-$results = foreach ($file in $files) {
-    $lintParams = @{ Path = $file.FullName; Settings = $settings; ErrorAction = 'Stop' }
-    # Pester adds the commands the tests use and shares variables between their blocks.
-    if ($file.DirectoryName -eq $PSScriptRoot) {
-        $lintParams.ExcludeRule = 'PSUseCompatibleCommands', 'PSUseDeclaredVarsMoreThanAssignments'
-    }
-    # PSScriptAnalyzer's rules run in parallel and now and then one fails for no reason, so try again.
-    for ($attempt = 1; ; $attempt++) {
-        try {
-            Invoke-ScriptAnalyzer @lintParams
-            break
-        } catch {
-            if ($attempt -ge 5) { throw }
-            Write-Verbose "Retrying $($file.Name): $_"
-            Import-Module -Name PSScriptAnalyzer -MinimumVersion 1.25.0 -Force
+# PSScriptAnalyzer runs its rules in parallel, and now and then a race breaks it for the rest of the
+# process. Each round runs in a new process and stops at a failure, and the next one carries on there.
+$lintRound = {
+    param([string[]]$Path, [string]$Settings, [string]$TestFolder)
+
+    Import-Module -Name PSScriptAnalyzer -MinimumVersion 1.25.0
+    foreach ($file in $Path) {
+        $lintParams = @{ Path = $file; Settings = $Settings; ErrorAction = 'Stop' }
+        # Pester adds the commands the tests use and shares variables between their blocks.
+        if ((Split-Path -Path $file -Parent) -eq $TestFolder) {
+            $lintParams.ExcludeRule = 'PSUseCompatibleCommands', 'PSUseDeclaredVarsMoreThanAssignments'
         }
+        try {
+            $found = @(Invoke-ScriptAnalyzer @lintParams | ForEach-Object {
+                    [pscustomobject]@{
+                        Severity   = "$($_.Severity)"
+                        RuleName   = $_.RuleName
+                        ScriptName = $_.ScriptName
+                        Line       = $_.Line
+                    }
+                })
+        } catch {
+            [pscustomobject]@{ File = $file; Problem = "$_"; Found = @() }
+            return
+        }
+        [pscustomobject]@{ File = $file; Problem = ''; Found = $found }
+    }
+}
+
+$remaining = @($files.FullName)
+$failures = 0
+$results = while ($remaining.Count -gt 0) {
+    $job = Start-Job -ScriptBlock $lintRound -ArgumentList $remaining, $settings, $PSScriptRoot
+    $checked = @($job | Receive-Job -Wait -AutoRemoveJob)
+    $checked | ForEach-Object { $_.Found }
+
+    $done = @($checked | Where-Object { -not $_.Problem } | ForEach-Object { $_.File })
+    $remaining = @($remaining | Where-Object { $_ -notin $done })
+    if ($remaining.Count -gt 0) {
+        $failures++
+        $problem = @($checked | Where-Object { $_.Problem })
+        $message = if ($problem) { "$($problem[0].File): $($problem[0].Problem)" } else { 'the process stopped' }
+        if ($failures -ge 5) { throw "PSScriptAnalyzer failed $failures times. Last: $message" }
+        Write-Warning "Retrying in a new process after $message"
     }
 }
 
