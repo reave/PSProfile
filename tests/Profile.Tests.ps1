@@ -20,8 +20,10 @@ Describe 'Loading the profile' {
             }
         }
         $list = "'" + ($names -join "', '") + "'"
+        # Some shortcuts give way to a native tool of the same name.
         $session = Invoke-ProfileSession -Path $install -Script (
-            "$list | Where-Object { -not (Test-Path -Path function:`$_) }")
+            "$list | Where-Object { -not (Test-Path -Path function:`$_) } |
+                Where-Object { -not (Get-Command -Name `$_ -CommandType Application -ErrorAction Ignore) }")
         $session.Output | Should -BeNullOrEmpty
     }
 }
