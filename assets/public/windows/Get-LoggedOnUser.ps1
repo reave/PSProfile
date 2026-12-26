@@ -38,7 +38,7 @@
         $cimSession = $null
         $cimParams = @{ ErrorAction = 'SilentlyContinue' }
         if ($ComputerName -notin $env:COMPUTERNAME, 'localhost', '.') {
-            # WSMan first, then DCOM, which is how the earlier Get-WmiObject version connected.
+            # WSMan first, then DCOM for computers without WinRM.
             try { $cimSession = New-CimSession -ComputerName $ComputerName -ErrorAction Stop }
             catch {
                 $dcomSessionParams = @{

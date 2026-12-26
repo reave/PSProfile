@@ -9,11 +9,12 @@ function Set-LocationAndList {
 
     .DESCRIPTION
         Resolves path, makes it the current location, and lists everything in it, including hidden
-        items. Writes an error if the path doesn't exist. This script also makes cd an alias for this
-        function.
+        items. Writes an error if the path doesn't exist. Without a path it goes to your home folder.
+        On PowerShell 7, - goes back to the last location and + goes forward again. This script also
+        makes cd an alias for this function.
 
     .PARAMETER path
-        The folder to change to. Accepts pipeline input. The default is the current folder.
+        The folder to change to. Accepts pipeline input. The default is your home folder.
 
     .EXAMPLE
         Set-LocationAndList -path "$HOME\Documents"
@@ -32,15 +33,19 @@ function Set-LocationAndList {
             Mandatory = $false,
             ValueFromPipeline = $true
         )]
-        [string]$path = "."
+        [string]$path = $HOME
     )
     process {
-        if (Test-Path $path) {
-            $path = Resolve-Path $path
-            Set-Location $path
-            Get-ChildItem -Path $path -Force
+        if ($path -in '-', '+' -and $PSVersionTable.PSVersion.Major -ge 7) {
+            Set-Location -Path $path
+        } elseif (Test-Path -LiteralPath $path) {
+            Set-Location -LiteralPath $path
+        } elseif (Test-Path -Path $path) {
+            Set-Location -Path $path
         } else {
             Write-Error "Could not find path $path"
+            return
         }
+        Get-ChildItem -Force
     }
 }

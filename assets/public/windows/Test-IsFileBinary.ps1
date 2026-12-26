@@ -64,34 +64,36 @@ function Test-IsFileBinary
         # Get the first 1024 bytes from the file
         $ByteCount = 1024
         		
-		$ByteArray = Get-Content -Path $FilePath -Encoding Byte -TotalCount $ByteCount
+		# PowerShell 6 and later read bytes with -AsByteStream instead of -Encoding Byte
+		$ByteParams = if($PSVersionTable.PSEdition -eq 'Desktop') { @{ Encoding = 'Byte' } } else { @{ AsByteStream = $true } }
+		$ByteArray = @(Get-Content -Path $FilePath -TotalCount $ByteCount @ByteParams)
 
         if($ByteArray.Count -ge $ByteCount)
         {
             Write-Verbose -Message "Could only read $($ByteArray.Count)/$ByteCount Bytes. File "
         }
       
-        if(($ByteArray.Count -ge 4) -and (("{0:X}{1:X}{2:X}{3:X}" -f $ByteArray) -eq "FFFE0000"))
+        if(($ByteArray.Count -ge 4) -and (("{0:X2}{1:X2}{2:X2}{3:X2}" -f $ByteArray) -eq "FFFE0000"))
 		{
 			Write-Verbose -Message "UTF-32 detected!"
 			$Encoding = "UTF-32"
 		}
-		elseif(($ByteArray.Count -ge 4) -and (("{0:X}{1:X}{2:X}{3:X}" -f $ByteArray) -eq "0000FEFF"))
+		elseif(($ByteArray.Count -ge 4) -and (("{0:X2}{1:X2}{2:X2}{3:X2}" -f $ByteArray) -eq "0000FEFF"))
 		{
 			Write-Verbose -Message "UTF-32 BE detected!"
 			$Encoding = "UTF-32 BE"
 		}
-        elseif(($ByteArray.Count -ge 3) -and (("{0:X}{1:X}{2:X}" -f $ByteArray) -eq "EFBBBF"))
+        elseif(($ByteArray.Count -ge 3) -and (("{0:X2}{1:X2}{2:X2}" -f $ByteArray) -eq "EFBBBF"))
 		{
 			Write-Verbose -Message "UTF-8 detected!"
 			$Encoding = "UTF-8"
 		}
-		elseif(($ByteArray.Count -ge 2) -and (("{0:X}{1:X}" -f $ByteArray) -eq "FFFE"))
+		elseif(($ByteArray.Count -ge 2) -and (("{0:X2}{1:X2}" -f $ByteArray) -eq "FFFE"))
 		{
 			Write-Verbose -Message "UTF-16 detected!"
 			$Encoding = "UTF-16"
 		}
-		elseif(($ByteArray.Count -ge 2) -and (("{0:X}{1:X}" -f $ByteArray) -eq "FEFF"))
+		elseif(($ByteArray.Count -ge 2) -and (("{0:X2}{1:X2}" -f $ByteArray) -eq "FEFF"))
 		{
             Write-Verbose "UTF-16 BE detected!"
 			$Encoding = "UTF-16 BE"
