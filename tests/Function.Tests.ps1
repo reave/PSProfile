@@ -201,6 +201,11 @@ Describe 'Install-ProfileDependency' {
     It 'returns <Status> when the package manager exits with <Code>' -ForEach @(
         @{ Code = 0; Status = 'Installed'; Detail = '' }
         @{ Code = 1; Status = 'Failed'; Detail = 'winget exited with code 1' }
+        @{
+            Code = -1978335135
+            Status = 'Present'
+            Detail = "Installed, but the psprofile-test command isn't on the path"
+        }
     ) {
         $testExitCode = $Code
         $result = @(Install-ProfileDependency -ErrorAction SilentlyContinue)
