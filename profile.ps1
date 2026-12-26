@@ -367,6 +367,20 @@ $moduleImportMutex = [System.Threading.Mutex]::new($false, 'PSProfile-ModuleImpo
 # Nothing is installed here: Install-ProfileDependency does that when the user runs it.
 $dependencies = @(Get-ProfileDependency -Config $PSProfileConfig)
 foreach ($module in $dependencies | Where-Object { $_.Type -eq 'Module' -and $_.Installed }) {
+    # This module only answers a mistyped command, and can take over a second to load. An interactive shell
+    # imports it once the prompt is idle, and nothing else needs it.
+    if ($module.Name -eq 'Microsoft.WinGet.CommandNotFound') {
+        if ($IsInteractiveShell -and -not (Get-Module -Name $module.Name)) {
+            $idleParams = @{
+                SourceIdentifier = 'PowerShell.OnIdle'
+                MaxTriggerCount = 1
+                SupportEvent = $true
+                Action = { Import-Module -Name Microsoft.WinGet.CommandNotFound -Global }
+            }
+            Register-EngineEvent @idleParams
+        }
+        continue
+    }
     $hasImportMutex = $false
     try {
         # A shell that died mid-import abandons the mutex; ownership still passes to us.

@@ -5,6 +5,12 @@ All notable changes to PSProfile are listed here. The format follows
 `version` in `assets/config/sample-config.json`, written as Major.Minor.Build.Revision so it
 casts to `[version]` in PowerShell.
 
+## 2.0.1.0 - 2026-12-25
+
+### Changed
+
+- `Microsoft.WinGet.CommandNotFound` loads once the prompt is idle, so the prompt appears sooner.
+
 ## 2.0.0.0 - 2026-12-25
 
 Loading the profile no longer installs anything. After you update, run
