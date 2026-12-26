@@ -1,4 +1,7 @@
-# PSRead Line implementation of History search
+# PSReadLine key handlers. profile.ps1 loads this file in interactive sessions, after it sets EditMode.
+
+using namespace System.Management.Automation
+using namespace System.Management.Automation.Language
 
 # The key handlers below need PSReadLine. It isn't loaded in non-interactive hosts or when
 # module autoloading is off, so import it if it's installed and skip this file otherwise.
@@ -6,8 +9,6 @@
     Justification = 'PSReadLineMarks is shared by the mark and jump key handlers.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '',
     Justification = 'PSReadLine key handlers must accept $key and $arg.')]
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleCommands', '',
-    Justification = 'PredictionSource and PredictionViewStyle are set inside a try/catch.')]
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseCompatibleTypes', '',
     Justification = 'AcceptNextSuggestionWord is only bound when PSReadLine is 2.1 or later.')]
 param()
@@ -23,47 +24,50 @@ if (-not (Get-Module -Name PSReadLine)) { return }
 # typed text is used as the substring pattern for filtering. A selected command
 # is inserted to the command line without invoking. Multiple command selection
 # is supported, e.g. selected by Ctrl + Click.
-Set-PSReadLineKeyHandler -Key F7 `
-    -BriefDescription History `
-    -LongDescription 'Show command history' `
-    -ScriptBlock {
-    $pattern = $null
-    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$pattern, [ref]$null)
-    if ($pattern) {
-        $pattern = [regex]::Escape($pattern)
-    }
+# Out-GridView only exists on Windows, so the key keeps its default binding elsewhere.
+if (Get-Command -Name Out-GridView -ErrorAction Ignore) {
+    Set-PSReadLineKeyHandler -Key F7 `
+        -BriefDescription History `
+        -LongDescription 'Show command history' `
+        -ScriptBlock {
+        $pattern = $null
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$pattern, [ref]$null)
+        if ($pattern) {
+            $pattern = [regex]::Escape($pattern)
+        }
 
-    $history = [System.Collections.ArrayList]@(
-        $last = ''
-        $lines = ''
-        foreach ($line in [System.IO.File]::ReadLines((Get-PSReadLineOption).HistorySavePath)) {
-            if ($line.EndsWith('`')) {
-                $line = $line.Substring(0, $line.Length - 1)
-                $lines = if ($lines) {
-                    "$lines`n$line"
-                } else {
+        $history = [System.Collections.ArrayList]@(
+            $last = ''
+            $lines = ''
+            foreach ($line in [System.IO.File]::ReadLines((Get-PSReadLineOption).HistorySavePath)) {
+                if ($line.EndsWith('`')) {
+                    $line = $line.Substring(0, $line.Length - 1)
+                    $lines = if ($lines) {
+                        "$lines`n$line"
+                    } else {
+                        $line
+                    }
+                    continue
+                }
+
+                if ($lines) {
+                    $line = "$lines`n$line"
+                    $lines = ''
+                }
+
+                if (($line -cne $last) -and (!$pattern -or ($line -match $pattern))) {
+                    $last = $line
                     $line
                 }
-                continue
             }
+        )
+        $history.Reverse()
 
-            if ($lines) {
-                $line = "$lines`n$line"
-                $lines = ''
-            }
-
-            if (($line -cne $last) -and (!$pattern -or ($line -match $pattern))) {
-                $last = $line
-                $line
-            }
+        $command = $history | Out-GridView -Title History -PassThru
+        if ($command) {
+            [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert(($command -join "`n"))
         }
-    )
-    $history.Reverse()
-
-    $command = $history | Out-GridView -Title History -PassThru
-    if ($command) {
-        [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
-        [Microsoft.PowerShell.PSConsoleReadLine]::Insert(($command -join "`n"))
     }
 }
 
@@ -181,7 +185,7 @@ Set-PSReadLineKeyHandler -Key '"', "'" `
     if ($null -eq $token -or
         $token.Kind -eq [TokenKind]::RParen -or $token.Kind -eq [TokenKind]::RCurly -or
         $token.Kind -eq [TokenKind]::RBracket) {
-        if ($line[0..$cursor].Where{ $_ -eq $quote }.Count % 2 -eq 1) {
+        if (@($line.Substring(0, $cursor).ToCharArray() -eq $quote).Count % 2 -eq 1) {
             # Odd number of quotes before the cursor, insert a single quote
             [Microsoft.PowerShell.PSConsoleReadLine]::Insert($quote)
         } else {
@@ -257,7 +261,7 @@ Set-PSReadLineKeyHandler -Key ')', ']', '}' `
     $cursor = $null
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
 
-    if ($line[$cursor] -eq $key.KeyChar) {
+    if ($cursor -lt $line.Length -and $line[$cursor] -eq $key.KeyChar) {
         [Microsoft.PowerShell.PSConsoleReadLine]::SetCursorPosition($cursor + 1)
     } else {
         [Microsoft.PowerShell.PSConsoleReadLine]::Insert("$($key.KeyChar)")
@@ -313,20 +317,22 @@ Set-PSReadLineKeyHandler -Key Alt+w `
     [Microsoft.PowerShell.PSConsoleReadLine]::RevertLine()
 }
 
-# Insert text from the clipboard as a here string
-Set-PSReadLineKeyHandler -Key Ctrl+V `
-    -BriefDescription PasteAsHereString `
-    -LongDescription "Paste the clipboard text as a here string" `
-    -ScriptBlock {
-    param($key, $arg)
+# Insert text from the clipboard as a here string. Reads the Windows clipboard.
+if ($onWindows) {
+    Set-PSReadLineKeyHandler -Key Ctrl+V `
+        -BriefDescription PasteAsHereString `
+        -LongDescription "Paste the clipboard text as a here string" `
+        -ScriptBlock {
+        param($key, $arg)
 
-    Add-Type -AssemblyName PresentationCore
-    if ([System.Windows.Clipboard]::ContainsText()) {
-        # Get clipboard text - remove trailing spaces, convert \r\n to \n, and remove the final \n.
-        $text = ([System.Windows.Clipboard]::GetText() -replace "\p{Zs}*`r?`n", "`n").TrimEnd()
-        [Microsoft.PowerShell.PSConsoleReadLine]::Insert("@'`n$text`n'@")
-    } else {
-        [Microsoft.PowerShell.PSConsoleReadLine]::Ding()
+        Add-Type -AssemblyName PresentationCore
+        if ([System.Windows.Clipboard]::ContainsText()) {
+            # Get clipboard text - remove trailing spaces, convert \r\n to \n, and remove the final \n.
+            $text = ([System.Windows.Clipboard]::GetText() -replace "\p{Zs}*`r?`n", "`n").TrimEnd()
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert("@'`n$text`n'@")
+        } else {
+            [Microsoft.PowerShell.PSConsoleReadLine]::Ding()
+        }
     }
 }
 
@@ -385,7 +391,7 @@ Set-PSReadLineKeyHandler -Key "Alt+'" `
             # we only want to change the previous token if there is no token under the cursor
             if ($extent.EndOffset -eq $cursor -and $foreach.MoveNext()) {
                 $nextToken = $foreach.Current
-                if ($nextToken.Extent.StartOffset -eq $cursor) {
+                if ($nextToken.Extent.StartOffset -eq $cursor -and $nextToken.Extent.Text) {
                     $tokenToChange = $nextToken
                 }
             }
@@ -393,7 +399,7 @@ Set-PSReadLineKeyHandler -Key "Alt+'" `
         }
     }
 
-    if ($tokenToChange -ne $null) {
+    if ($tokenToChange -ne $null -and $tokenToChange.Extent.Text) {
         $extent = $tokenToChange.Extent
         $tokenText = $extent.Text
         if ($tokenText[0] -eq '"' -and $tokenText[-1] -eq '"') {
@@ -450,36 +456,39 @@ Set-PSReadLineKeyHandler -Key "Alt+%" `
     }
 }
 
-# F1 for help on the command line - naturally
-Set-PSReadLineKeyHandler -Key F1 `
-    -BriefDescription CommandHelp `
-    -LongDescription "Open the help window for the current command" `
-    -ScriptBlock {
-    param($key, $arg)
+# F1 for help on the command line - naturally. The help window only exists on Windows, so the key keeps
+# its default binding elsewhere.
+if ($onWindows) {
+    Set-PSReadLineKeyHandler -Key F1 `
+        -BriefDescription CommandHelp `
+        -LongDescription "Open the help window for the current command" `
+        -ScriptBlock {
+        param($key, $arg)
 
-    $ast = $null
-    $tokens = $null
-    $errors = $null
-    $cursor = $null
-    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$ast, [ref]$tokens, [ref]$errors, [ref]$cursor)
+        $ast = $null
+        $tokens = $null
+        $errors = $null
+        $cursor = $null
+        [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$ast, [ref]$tokens, [ref]$errors, [ref]$cursor)
 
-    $commandAst = $ast.FindAll( {
-            $node = $args[0]
-            $node -is [CommandAst] -and
-            $node.Extent.StartOffset -le $cursor -and
-            $node.Extent.EndOffset -ge $cursor
-        }, $true) | Select-Object -Last 1
+        $commandAst = $ast.FindAll( {
+                $node = $args[0]
+                $node -is [CommandAst] -and
+                $node.Extent.StartOffset -le $cursor -and
+                $node.Extent.EndOffset -ge $cursor
+            }, $true) | Select-Object -Last 1
 
-    if ($commandAst -ne $null) {
-        $commandName = $commandAst.GetCommandName()
-        if ($commandName -ne $null) {
-            $command = $ExecutionContext.InvokeCommand.GetCommand($commandName, 'All')
-            if ($command -is [AliasInfo]) {
-                $commandName = $command.ResolvedCommandName
-            }
-
+        if ($commandAst -ne $null) {
+            $commandName = $commandAst.GetCommandName()
             if ($commandName -ne $null) {
-                Get-Help $commandName -ShowWindow
+                $command = $ExecutionContext.InvokeCommand.GetCommand($commandName, 'All')
+                if ($command -is [AliasInfo]) {
+                    $commandName = $command.ResolvedCommandName
+                }
+
+                if ($commandName -ne $null) {
+                    Get-Help $commandName -ShowWindow
+                }
             }
         }
     }
@@ -537,6 +546,7 @@ Set-PSReadLineOption -CommandValidationHandler {
 
     switch ($CommandAst.GetCommandName()) {
         'git' {
+            if ($CommandAst.CommandElements.Count -lt 2) { return }
             $gitCmd = $CommandAst.CommandElements[1].Extent
             switch ($gitCmd.Text) {
                 'cmt' {
@@ -586,13 +596,13 @@ Set-PSReadLineKeyHandler -Key Alt+a `
     $cursor = $null
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$ast, [ref]$null, [ref]$null, [ref]$cursor)
 
-    $asts = $ast.FindAll( {
+    $asts = @($ast.FindAll({
             $args[0] -is [System.Management.Automation.Language.ExpressionAst] -and
             $args[0].Parent -is [System.Management.Automation.Language.CommandAst] -and
             $args[0].Extent.StartOffset -ne $args[0].Parent.Extent.StartOffset
-        }, $true)
+        }, $true))
 
-    if ($asts.Count -eq 0) {
+    if ($asts.Count -eq 0 -or ($null -ne $arg -and $arg -notin 1..$asts.Count)) {
         [Microsoft.PowerShell.PSConsoleReadLine]::Ding()
         return
     }
@@ -630,14 +640,6 @@ Set-PSReadLineKeyHandler -Key Alt+a `
         ($nextAst.Extent.EndOffset - $nextAst.Extent.StartOffset) - $endOffsetAdjustment
     )
 }
-
-# Wrapped in try/catch: PredictionSource/PredictionViewStyle throw when the host
-# doesn't support virtual terminal processing (redirected output, some remote/CI shells).
-try {
-    Set-PSReadLineOption -PredictionSource History -ErrorAction Stop
-    Set-PSReadLineOption -PredictionViewStyle ListView -ErrorAction Stop
-    Set-PSReadLineOption -EditMode Windows -ErrorAction Stop
-} catch { Write-Verbose "Skipping PSReadLine configuration: $_" }
 
 # This is an example of a macro that you might use to execute a command.
 # This will add the command to history.

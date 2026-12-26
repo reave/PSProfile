@@ -49,7 +49,7 @@ Remove the dot-source line (and the `# Managed by PSProfile` comment block above
 
 ## Configuration
 
-Everything behavioral is controlled by `assets/config/config.json`, which you get by copying `assets/config/sample-config.json` (setup.ps1 does this for you automatically on first install). `sample-config.json` stays checked into git as the template/example; `config.json` is yours, gitignored, and never touched by updates.
+Every key is optional: leave out a setting or a section and the profile does without it. Everything behavioral is controlled by `assets/config/config.json`, which you get by copying `assets/config/sample-config.json` (setup.ps1 does this for you automatically on first install). `sample-config.json` stays checked into git as the template/example; `config.json` is yours, gitignored, and never touched by updates.
 
 If `config.json` is missing for any reason, the profile falls back to `sample-config.json` with a warning — it never fails to load outright.
 
@@ -96,7 +96,7 @@ All of the above except `PoshTheme`'s theming behavior and the `Modules`/`Packag
 | `FilterSecretsFromHistory` | bool | Excludes any line matching `(?i)(password\|secret\|token\|apikey\|connectionstring)` from PSReadLine's on-disk history file. Doesn't stop the command from running — just keeps it out of plaintext history. |
 | `Colors` | object | Arbitrary PSReadLine color table (`Command`, `String`, `Keyword`, etc. — any key `Set-PSReadLineOption -Colors` accepts). |
 
-All of `PSReadLine` is wrapped in a single try/catch: `PredictionSource`/`PredictionViewStyle` throw on hosts without virtual-terminal support (some remote sessions, redirected output), and the whole block is skipped in non-interactive sessions in the first place (see [Interactive-only behavior](#interactive-only-behavior)).
+`EditMode` is applied first, because changing it resets every key binding, and then the key handlers in `history.ps1` are bound. A setting the installed PSReadLine or the host doesn't support is skipped. The whole block, including the key handlers, only runs in interactive sessions (see [Interactive-only behavior](#interactive-only-behavior)).
 
 ### `Aliases`
 
@@ -230,11 +230,11 @@ Run `Get-Help <FunctionName> -Full` on anything below for parameters, examples, 
 
 ### Unix-alias utilities (cross-platform)
 
-`unzip` · `pkill` · `pgrep` · `head` · `tail -f` · `Set-LocationAndList` (aliased over `cd` — `cd` becomes "change directory and list") · `Set-LocationCustom` (same idea, called directly, no alias override) · `sudo` (elevation shim; calls the real external binary on macOS/Linux, `Start-Process -Verb RunAs` on Windows)
+`unzip` · `pkill` · `pgrep` · `head` · `tail -f` (these five are only defined when the system has no native tool of that name) · `Set-LocationAndList` (aliased over `cd`: change directory and list; `cd` alone goes home, and `cd -` and `cd +` go back and forward on PowerShell 7) · `Set-LocationCustom` (the same, without the alias) · `sudo` (elevation shim; calls the real external binary on macOS/Linux, `Start-Process -Verb RunAs` on Windows)
 
 ### Networking / IP math (cross-platform)
 
-`Convert-IPv4Address` · `Convert-Subnetmask` · `Get-IPv4Subnet` · `Split-IPv4Subnet` · `Invoke-IPv4NetworkScan` · `Invoke-IPv4PortScan` · `Get-MACVendor` · `Send-WakeOnLan` · `Send-MagicPacket` · `Test-DHCPPxe` · `Test-WebSiteStatus` · `Resolve-ShortURL` · `Update-GoogleDNS`
+`Convert-IPv4Address` · `Convert-Subnetmask` · `Get-IPv4Subnet` · `Split-IPv4Subnet` · `Invoke-IPv4NetworkScan` · `Invoke-IPv4PortScan` · `Get-MACVendor` · `Send-WakeOnLan` · `Send-MagicPacket` · `Test-DHCPPxe` · `Test-WebSiteStatus` · `Resolve-ShortURL` · `Update-DynamicDNS`
 
 ### Networking (Windows-only — WMI/registry/Windows-formatted CLI output)
 
