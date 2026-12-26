@@ -462,10 +462,13 @@ runs at the start of every shell.
 - **Nothing runs at load time except definitions.** A file under `assets/` defines one function and
   nothing else: no top-level commands, no network calls, no module imports. Every shell pays for
   every line that runs during dot-sourcing.
-- **Import what you use.** `sample-config.json` sets `$PSModuleAutoLoadingPreference = 'None'`, so a
-  command from a module that isn't loaded yet isn't found. A function that uses a module outside the
-  core engine (`CimCmdlets`, `Microsoft.WinGet.Client`, `PSReadLine`, `ActiveDirectory`) imports it
-  inside the function, right before first use.
+- **Import what you use.** Module autoloading is off while the profile loads, and a user can turn it
+  off for good with `ModuleAutoLoadingPreference`, so a command from a module that isn't loaded yet
+  may not be found. A function that uses a module outside the core engine (`CimCmdlets`,
+  `Microsoft.WinGet.Client`, `PSReadLine`, `ActiveDirectory`) imports it inside the function, right
+  before first use.
+- **No installs at load time.** The profile never installs anything. `Install-ProfileDependency`
+  does that when the user runs it.
 - **No `#Requires` in profile-loaded files.** A failed `#Requires` stops the dot-source of that
   file. `#Requires -Modules` also imports the module at load time
   ([#131](https://github.com/PoshCode/PowerShellPracticeAndStyle/issues/131)). Check versions and

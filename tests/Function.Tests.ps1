@@ -149,3 +149,40 @@ Describe 'Update-DynamicDNS' {
         Should -Invoke Invoke-WebRequest -Times 0
     }
 }
+
+Describe 'Test-SensitiveLine' {
+    BeforeAll {
+        . ([System.IO.Path]::Combine($repoRoot, 'assets', 'private', $osFolder, 'Test-SensitiveLine.ps1'))
+    }
+
+    # Built from pieces, so that secret scanners don't take the samples for real tokens.
+    It 'flags <Line>' -ForEach @(
+        @{ Line = '$env:API_KEY = "x"' }
+        @{ Line = "gh auth login --with-token $('ghp' + '_' + 'a' * 20)" }
+        @{ Line = '$h = @{ Authorization = "Bearer abcdefgh" }' }
+        @{ Line = "aws configure set x $('AKIA' + 'B' * 16)" }
+        @{ Line = 'git clone https://me:hunter2@example.com/repo' }
+        @{ Line = 'Connect-Thing -Password hunter2' }
+        @{ Line = 'mysql --password=hunter2' }
+        @{ Line = 'curl -u me:hunter2 https://example.com' }
+        @{ Line = 'net user joe hunter2' }
+        @{ Line = 'ConvertTo-SecureString "x" -AsPlainText -Force' }
+        @{ Line = '{"client_secret": "x"}' }
+    ) {
+        Test-SensitiveLine -Line $Line | Should -BeTrue
+    }
+
+    It 'allows <Line>' -ForEach @(
+        @{ Line = '' }
+        @{ Line = 'Get-Command *-Secret*' }
+        @{ Line = '$tokens = $null' }
+        @{ Line = '$password = Read-Host -AsSecureString' }
+        @{ Line = 'Connect-Thing -Credential $cred' }
+        @{ Line = 'Connect-Thing -Credential (Get-Credential)' }
+        @{ Line = 'git commit -m "Explain the token cache"' }
+        @{ Line = 'curl https://example.com:8080/a' }
+        @{ Line = 'Get-Process | Sort-Object CPU' }
+    ) {
+        Test-SensitiveLine -Line $Line | Should -BeFalse
+    }
+}

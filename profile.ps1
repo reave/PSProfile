@@ -19,6 +19,9 @@ using namespace System.Management.Automation.Runspaces
     Justification = 'The generated oh-my-posh completion script calls this helper by this exact name.')]
 param()
 
+#- Test-ProfileHealth reports how long the load took.
+$loadTimer = [System.Diagnostics.Stopwatch]::StartNew()
+
 #- Set Filters
 
 <#
@@ -288,9 +291,16 @@ $MaximumHistoryCount = if ($PSProfileSettings.MaximumHistoryCount) {
 
 if ($PSProfileSettings.ErrorView) { $ErrorView = $PSProfileSettings.ErrorView }
 if ($PSProfileSettings.StrictModeVersion) { Set-StrictMode -Version $PSProfileSettings.StrictModeVersion }
-if ($PSProfileSettings.ModuleAutoLoadingPreference) {
-    $PSModuleAutoLoadingPreference = $PSProfileSettings.ModuleAutoLoadingPreference
+#- Looking for a command that isn't installed searches every module, so autoloading is off while the
+#- profile loads. The configured value applies once everything that probes for commands is done.
+$moduleAutoLoading = if ($PSProfileSettings.ModuleAutoLoadingPreference) {
+    $PSProfileSettings.ModuleAutoLoadingPreference
+} elseif (Test-Path -Path variable:PSModuleAutoLoadingPreference) {
+    $PSModuleAutoLoadingPreference
+} else {
+    'All'
 }
+$PSModuleAutoLoadingPreference = 'None'
 if ($PSProfileSettings.TelemetryOptOut) { $env:POWERSHELL_TELEMETRY_OPTOUT = '1' }
 
 if ($PSProfileSettings.DefaultParameterValues) {
@@ -354,55 +364,41 @@ if ($configuredOneDrivePath -and (Test-Path -Path $configuredOneDrivePath -Error
 # so two shells starting at once can read a half-written file ("Root element is missing").
 # A named mutex makes concurrent profile loads take turns importing.
 $moduleImportMutex = [System.Threading.Mutex]::new($false, 'PSProfile-ModuleImport')
-foreach ($module in $PSProfileConfig.Modules) {
-    if (-not (Test-PSProfileOSMatch -OSField $module.OS)) { continue }
-    $psMajor = $PSVersionTable.PSVersion.Major
-    if ($module.PSVersionMajor -and $psMajor -lt [int]$module.PSVersionMajor) { continue }
-    if ($module.PSVersionMajorMax -and $psMajor -gt [int]$module.PSVersionMajorMax) { continue }
-
-    if (Get-Module -Name $module.Name -ListAvailable -ErrorAction SilentlyContinue) {
-        $hasImportMutex = $false
-        try {
-            # A shell that died mid-import abandons the mutex; ownership still passes to us.
-            try { $hasImportMutex = $moduleImportMutex.WaitOne(10000) }
-            catch [System.Threading.AbandonedMutexException] { $hasImportMutex = $true }
-            try { Import-Module -Name $module.Name -ErrorAction Stop }
-            catch {
-                if ($module.Name -ne 'Terminal-Icons') { throw }
-                # A shell closed mid-write still leaves a truncated theme file, and the module stops
-                # before rewriting it, so every later load fails too. Drop unreadable files and retry
-                # once; the module regenerates its built-in themes on import.
-                $themeCacheBase = if ($onLinux -or $onMacOS) {
-                    if ($env:XDG_CONFIG_HOME) {
-                        $env:XDG_CONFIG_HOME
-                    } else {
-                        [IO.Path]::Combine($HOME, '.local', 'share')
-                    }
-                } else { $env:APPDATA }
-                $themeCachePath = [IO.Path]::Combine($themeCacheBase, 'powershell', 'Community', 'Terminal-Icons')
-                $themeFileParams = @{
-                    Path = $themeCachePath
-                    Filter = '*.xml'
-                    ErrorAction = 'SilentlyContinue'
+# Nothing is installed here: Install-ProfileDependency does that when the user runs it.
+$dependencies = @(Get-ProfileDependency -Config $PSProfileConfig)
+foreach ($module in $dependencies | Where-Object { $_.Type -eq 'Module' -and $_.Installed }) {
+    $hasImportMutex = $false
+    try {
+        # A shell that died mid-import abandons the mutex; ownership still passes to us.
+        try { $hasImportMutex = $moduleImportMutex.WaitOne(10000) }
+        catch [System.Threading.AbandonedMutexException] { $hasImportMutex = $true }
+        try { Import-Module -Name $module.Name -ErrorAction Stop }
+        catch {
+            if ($module.Name -ne 'Terminal-Icons') { throw }
+            # A shell closed mid-write still leaves a truncated theme file, and the module stops
+            # before rewriting it, so every later load fails too. Drop unreadable files and retry
+            # once; the module regenerates its built-in themes on import.
+            $themeCacheBase = if ($onLinux -or $onMacOS) {
+                if ($env:XDG_CONFIG_HOME) {
+                    $env:XDG_CONFIG_HOME
+                } else {
+                    [IO.Path]::Combine($HOME, '.local', 'share')
                 }
-                foreach ($themeFile in Get-ChildItem @themeFileParams) {
-                    try { $null = Import-Clixml -Path $themeFile.FullName -ErrorAction Stop }
-                    catch { Remove-Item -LiteralPath $themeFile.FullName -Force }
-                }
-                Import-Module -Name $module.Name -ErrorAction Stop
+            } else { $env:APPDATA }
+            $themeCachePath = [IO.Path]::Combine($themeCacheBase, 'powershell', 'Community', 'Terminal-Icons')
+            $themeFileParams = @{
+                Path = $themeCachePath
+                Filter = '*.xml'
+                ErrorAction = 'SilentlyContinue'
             }
-        } catch { Write-Error "Unable to import $($module.Name) module: $($_.Exception.Message)" }
-        finally { if ($hasImportMutex) { $moduleImportMutex.ReleaseMutex() } }
-    } else {
-        try {
-            # Module autoloading may be off (ModuleAutoLoadingPreference), so load PowerShellGet first.
-            Import-Module -Name PowerShellGet -ErrorAction Stop
-            # CurrentUser needs no admin rights. It's already the default on PowerShell 7, but
-            # Windows PowerShell 5.1's PowerShellGet defaults to AllUsers.
-            Install-Module -Name $module.Name -Scope CurrentUser -Force -ErrorAction Stop
+            foreach ($themeFile in Get-ChildItem @themeFileParams) {
+                try { $null = Import-Clixml -Path $themeFile.FullName -ErrorAction Stop }
+                catch { Remove-Item -LiteralPath $themeFile.FullName -Force }
+            }
             Import-Module -Name $module.Name -ErrorAction Stop
-        } catch { Write-Error "Unable to install $($module.Name) module" }
-    }
+        }
+    } catch { Write-Error "Unable to import $($module.Name) module: $($_.Exception.Message)" }
+    finally { if ($hasImportMutex) { $moduleImportMutex.ReleaseMutex() } }
 }
 $moduleImportMutex.Dispose()
 
@@ -412,77 +408,6 @@ $IsElevated = if ($onWindows) {
     )
 } else {
     try { (id -u) -eq '0' } catch { $false }
-}
-
-#---------------------------------------------------------------
-# Packages
-#---------------------------------------------------------------
-# Supported Source values: winget (Windows), brew (macOS/Linuxbrew), apt, yum, pacman (Linux).
-# Each entry only acts if its package manager's command is actually present, so a config can
-# safely list entries for every OS/manager and the ones that don't apply are silently skipped.
-# apt/yum/pacman require root and are skipped (with a warning) when not elevated, rather than
-# invoking sudo interactively and risking a password prompt hanging profile load.
-foreach ($package in $PSProfileConfig.Packages) {
-    if (Get-Command -Name $package.Name -ErrorAction SilentlyContinue) { continue }
-
-    switch ($package.Source) {
-        'winget' {
-            if (-not (Get-Command -Name winget -ErrorAction SilentlyContinue)) { continue }
-            try {
-                # Imported here rather than eagerly in the Modules loop above: once every
-                # configured package is already installed (the common case after first
-                # setup), this branch never runs, so the module's import cost is skipped too.
-                if (-not (Get-Command -Name Install-WinGetPackage -ErrorAction SilentlyContinue)) {
-                    Import-Module -Name Microsoft.WinGet.Client -ErrorAction Stop
-                }
-                Install-WinGetPackage -Id $package.Id -Mode Silent -ErrorAction Stop
-            } catch { Write-Error "Unable to install $($package.Id) via winget" }
-        }
-        'brew' {
-            if (-not (Get-Command -Name brew -ErrorAction SilentlyContinue)) { continue }
-            # try/catch doesn't see a native command failing, so check its exit code.
-            try {
-                & brew install $package.Id
-                if ($LASTEXITCODE -ne 0) { throw "brew exited with code $LASTEXITCODE" }
-            } catch { Write-Error "Unable to install $($package.Id) via brew: $($_.Exception.Message)" }
-        }
-        'apt' {
-            $aptCmd = Get-Command -Name apt-get -ErrorAction SilentlyContinue
-            if (-not $aptCmd) { continue }
-            if (-not $IsElevated) {
-                Write-Warning "Skipping apt install of $($package.Id): not running as root."
-                continue
-            }
-            try {
-                & apt-get install -y $package.Id
-                if ($LASTEXITCODE -ne 0) { throw "apt-get exited with code $LASTEXITCODE" }
-            } catch { Write-Error "Unable to install $($package.Id) via apt: $($_.Exception.Message)" }
-        }
-        'yum' {
-            $yumCmd = Get-Command -Name dnf -ErrorAction SilentlyContinue
-            if (-not $yumCmd) { $yumCmd = Get-Command -Name yum -ErrorAction SilentlyContinue }
-            if (-not $yumCmd) { continue }
-            if (-not $IsElevated) {
-                Write-Warning "Skipping $($yumCmd.Name) install of $($package.Id): not running as root."
-                continue
-            }
-            try {
-                & $yumCmd.Name install -y $package.Id
-                if ($LASTEXITCODE -ne 0) { throw "$($yumCmd.Name) exited with code $LASTEXITCODE" }
-            } catch { Write-Error "Unable to install $($package.Id) via $($yumCmd.Name): $($_.Exception.Message)" }
-        }
-        'pacman' {
-            if (-not (Get-Command -Name pacman -ErrorAction SilentlyContinue)) { continue }
-            if (-not $IsElevated) {
-                Write-Warning "Skipping pacman install of $($package.Id): not running as root."
-                continue
-            }
-            try {
-                & pacman -S --noconfirm $package.Id
-                if ($LASTEXITCODE -ne 0) { throw "pacman exited with code $LASTEXITCODE" }
-            } catch { Write-Error "Unable to install $($package.Id) via pacman: $($_.Exception.Message)" }
-        }
-    }
 }
 
 #---------------------------------------------------------------
@@ -532,7 +457,11 @@ if ($IsInteractiveShell -and (Get-Module -Name PSReadLine -ListAvailable -ErrorA
                 # plaintext on-disk history file. Doesn't stop the command from running.
                 Set-PSReadLineOption -AddToHistoryHandler {
                     param([string]$line)
-                    $line -notmatch '(?i)(password|secret|token|apikey|connectionstring)'
+                    if (-not (Test-SensitiveLine -Line $line)) { return $true }
+                    # PSReadLine 2.1 and later can keep the line for this session only.
+                    $option = 'Microsoft.PowerShell.AddToHistoryOption' -as [type]
+                    if ($option) { return $option::MemoryOnly }
+                    return $false
                 } -ErrorAction Stop
             }
             if ($readlineConfig.Colors) {
@@ -543,6 +472,16 @@ if ($IsInteractiveShell -and (Get-Module -Name PSReadLine -ListAvailable -ErrorA
                 Set-PSReadLineOption -Colors $colorTable -ErrorAction Stop
             }
         } catch { Write-Verbose "Skipping PSReadLine configuration: $_" }
+    }
+}
+
+$PSModuleAutoLoadingPreference = $moduleAutoLoading
+
+if ($IsInteractiveShell) {
+    $missing = @($dependencies | Where-Object { -not $_.Installed } | ForEach-Object { $_.Name } | Sort-Object -Unique)
+    if ($missing.Count -gt 0) {
+        Write-Warning ("Not installed: $($missing -join ', '). Run Install-ProfileDependency to install, or " +
+            'remove the entries from config.json.')
     }
 }
 
@@ -687,3 +626,6 @@ elseif ($onLinux -and $IsInteractiveShell) {
         }
     }
 }
+
+$loadTimer.Stop()
+Set-Variable -Name PSProfileLoadTime -Value $loadTimer.Elapsed -Scope Global

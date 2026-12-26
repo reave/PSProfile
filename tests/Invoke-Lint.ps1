@@ -32,8 +32,9 @@ $results = foreach ($file in $files) {
             Invoke-ScriptAnalyzer @lintParams
             break
         } catch {
-            if ($attempt -ge 3) { throw }
+            if ($attempt -ge 5) { throw }
             Write-Verbose "Retrying $($file.Name): $_"
+            Import-Module -Name PSScriptAnalyzer -MinimumVersion 1.25.0 -Force
         }
     }
 }

@@ -12,10 +12,9 @@
     config.json, and backs up any pre-existing $PROFILE content (preserving
     it, appended below the new stub) instead of discarding it.
 
-    Everything else - oh-my-posh, Terminal-Icons, winget/brew/apt/yum/pacman
-    packages - installs itself from config.json the first time the profile
-    loads (see profile.ps1's Modules/Packages sections); this script only
-    needs to get the repo and the profile link in place.
+    Then installs the modules and packages listed in config.json (see
+    Install-ProfileDependency) and caches completions for the tools that are
+    already installed. Loading the profile never installs anything.
 .PARAMETER InstallPath
     Where to install the profile repo. Default: a "PSProfile" folder under
     ~/.config/powershell (created if missing).
@@ -24,6 +23,9 @@
 .PARAMETER SkipProfileLink
     Download/update the repo but don't touch $PROFILE. Useful if you'd rather
     dot-source profile.ps1 yourself from an existing profile.
+.PARAMETER SkipDependency
+    Don't install the modules and packages listed in config.json. Run
+    Install-ProfileDependency later to install them.
 .EXAMPLE
     irm https://raw.githubusercontent.com/reave/PSProfile/main/setup.ps1 | iex
 .EXAMPLE
@@ -32,12 +34,11 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '',
     Justification = 'The installer reports its steps and next steps on the console, which is its interface.')]
 [CmdletBinding()]
-[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', '',
-    Justification = 'Sets PSProfileRoot so Update-Completion can find the new install.')]
 param(
     [string]$InstallPath = (Join-Path $HOME '.config/powershell/PSProfile'),
     [string]$Branch = 'main',
-    [switch]$SkipProfileLink
+    [switch]$SkipProfileLink,
+    [switch]$SkipDependency
 )
 
 $ErrorActionPreference = 'Stop'
@@ -202,48 +203,30 @@ $marker (https://github.com/reave/PSProfile) - edit assets/config/config.json in
         }
     }
 
-    # Populate cached native completions (config.json's NativeCompletions - e.g. docker,
-    # kubectl, gh, helm) for whichever of those tools are already installed, so they work
-    # from the very first shell restart. Everything else config-driven (Modules, Packages)
-    # runs itself the first time profile.ps1 loads; NativeCompletions is deliberately not
-    # auto-run on every load (shelling out to each tool - e.g. docker - on every profile load
-    # would be slow), so it needs this explicit populate step instead. Non-fatal: setup still
-    # succeeds even if this fails, same as everything else below "Cloning/Installing" above.
+    # Load the new install in its own process to install what config.json lists and to cache native
+    # completions. Setup still succeeds if this fails.
     try {
-        # $IsWindows/$IsMacOS don't exist in Windows PowerShell 5.1; check the edition first.
-        $onWindows = $PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows
-        $osFolder = if ($onWindows) { 'windows' } elseif ($IsMacOS) { 'macos' } else { 'linux' }
-        $updateCompletionsScript = Join-Path $InstallPath "assets\public\$osFolder\Update-Completion.ps1"
-        if (Test-Path -Path $updateCompletionsScript) {
-            Write-SetupStep 'Populating native completions for installed tools'
-            $Global:PSProfileRoot = $InstallPath
-            function Get-PSProfileConfig {
-                <#
-                .SYNOPSIS
-                    Loads the installed profile's configuration.
-
-                .DESCRIPTION
-                    A minimal stand-in for the function of the same name in profile.ps1, so Update-Completion
-                    can run during setup. Reads assets\config\config.json from the install folder, or
-                    sample-config.json when there's no config.json. Returns $null if neither file exists.
-
-                .EXAMPLE
-                    Get-PSProfileConfig
-
-                    Returns the configuration that Update-Completion reads.
-                #>
-                $configPath = Join-Path $InstallPath 'assets\config\config.json'
-                $samplePath = Join-Path $InstallPath 'assets\config\sample-config.json'
-                $path = if (Test-Path -Path $configPath) { $configPath } else { $samplePath }
-                if (-not (Test-Path -Path $path)) { return $null }
-                Get-Content -Path $path -Raw | ConvertFrom-Json
-            }
-            . (Join-Path $InstallPath "assets\private\$osFolder\Import-GlobalScript.ps1")
-            . $updateCompletionsScript
-            Update-Completion
+        $steps = @('$InformationPreference = "Continue"', ". '$($profileScript.Replace("'", "''"))'")
+        if (-not $SkipDependency) {
+            Write-SetupStep 'Installing the modules and packages listed in config.json'
+            $steps += 'Install-ProfileDependency | Format-Table -AutoSize -Wrap | Out-Host'
         }
+        Write-SetupStep 'Caching completions for installed tools'
+        $steps += 'Update-Completion'
+
+        # Encoded, so quotes in the script can't be lost on the way to the new process. That would also
+        # switch the output to XML, so ask for text.
+        $encodedSteps = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($steps -join "`n"))
+        $engineArguments = @('-NoLogo', '-NoProfile', '-OutputFormat', 'Text')
+        # $IsWindows doesn't exist in Windows PowerShell 5.1; check the edition first.
+        if ($PSVersionTable.PSEdition -eq 'Desktop' -or $IsWindows) {
+            $engineArguments += '-ExecutionPolicy', 'RemoteSigned'
+        }
+        $engine = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Desktop') { 'powershell' } else { 'pwsh' })
+        & $engine @engineArguments -EncodedCommand $encodedSteps
+        if ($LASTEXITCODE -ne 0) { throw "PowerShell exited with code $LASTEXITCODE" }
     } catch {
-        Write-Warning "Could not populate native completions: $_"
+        Write-Warning "Could not finish setting up modules, packages and completions: $_"
     }
 
     Write-Host ''
