@@ -53,7 +53,7 @@ function Install-ProfileDependency {
             } else {
                 $command = switch ($dependency.Source) {
                     'winget' {
-                        'winget', 'install', '--id', $dependency.Id, '--exact', '--silent',
+                        'winget', 'install', '--id', $dependency.Id, '--exact', '--silent', '--no-upgrade',
                         '--accept-source-agreements', '--accept-package-agreements'
                     }
                     'brew' { 'brew', 'install', $dependency.Id }
@@ -76,6 +76,12 @@ function Install-ProfileDependency {
                 }
                 $program, $programArguments = $command
                 & $program @programArguments | Out-Host
+                # winget's code for a package that's already installed, but whose command isn't on the path.
+                if ($program -eq 'winget' -and $LASTEXITCODE -eq -1978335135) {
+                    $result.Detail = "Installed, but the $($dependency.Name) command isn't on the path"
+                    $result
+                    continue
+                }
                 if ($LASTEXITCODE -ne 0) { throw "$program exited with code $LASTEXITCODE" }
             }
             $result.Status = 'Installed'
