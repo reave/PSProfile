@@ -26,12 +26,15 @@ $results = foreach ($file in $files) {
     if ($file.DirectoryName -eq $PSScriptRoot) {
         $lintParams.ExcludeRule = 'PSUseCompatibleCommands', 'PSUseDeclaredVarsMoreThanAssignments'
     }
-    # PSScriptAnalyzer sometimes throws a null reference while it warms up, so try a file twice.
-    try {
-        Invoke-ScriptAnalyzer @lintParams
-    } catch {
-        Write-Verbose "Retrying $($file.Name): $_"
-        Invoke-ScriptAnalyzer @lintParams
+    # PSScriptAnalyzer's rules run in parallel and now and then one fails for no reason, so try again.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            Invoke-ScriptAnalyzer @lintParams
+            break
+        } catch {
+            if ($attempt -ge 3) { throw }
+            Write-Verbose "Retrying $($file.Name): $_"
+        }
     }
 }
 
