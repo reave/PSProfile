@@ -3,8 +3,8 @@
     Updates the installed PSProfile from GitHub and reloads it into the current session.
 .DESCRIPTION
     Runs `git pull --ff-only` in the PSProfile install directory ($Global:PSProfileRoot,
-    set by profile.ps1) and, unless -SkipReload is passed, re-dot-sources
-    $PROFILE.CurrentUserAllHosts afterward so the update takes effect immediately.
+    set by profile.ps1) and, unless -SkipReload is passed, loads
+    $PROFILE.CurrentUserAllHosts again at global scope so the update takes effect immediately.
     The pull never touches assets\config\config.json, because it's gitignored. After the pull,
     Update-ProfileConfig adds any new settings from sample-config.json to config.json and keeps
     your own settings as they are.
@@ -85,7 +85,8 @@ function Update-Profile {
             $profileTarget = $PROFILE.CurrentUserAllHosts
             if (Test-Path -Path $profileTarget) {
                 Write-Verbose 'Reloading profile...'
-                . $profileTarget
+                # Dot-sourcing here would leave the reloaded functions in this function's scope.
+                Import-GlobalScript -Path $profileTarget
 
                 if (-not $SkipCompletions) {
                     Update-Completion
