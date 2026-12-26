@@ -50,7 +50,7 @@ function Get-EncodedFile {
 
     process {
         try {
-            $Content = Get-Content -Path "$inputFile" -Encoding Byte
+            $Content = [System.IO.File]::ReadAllBytes((Resolve-Path -Path $inputFile).ProviderPath)
         } catch {
             throw "Failed to encode $($inputFile) into [System.Byte]."
         }

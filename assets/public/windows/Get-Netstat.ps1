@@ -23,7 +23,7 @@ function Get-NetStat {
         $data = netstat -anob
 
         # Keep only the line with the data (we remove the first lines)
-        $data = $data | Select-Object -Skip 4
+        $data = @($data | Select-Object -Skip 4)
 
         # Each line needs to be split and unnecessary spaces removed
         foreach ($line in $data) {
@@ -74,7 +74,7 @@ function Get-NetStat {
                 ForeignAddressIP   = $foreignParts[0]
                 ForeignAddressPort = if ($foreignParts.Count -gt 1) { $foreignParts[1] } else { '' }
                 State              = $state
-                ProcessId          = $pid
+                ProcessId          = $tpid
                 ProcessName        = $processName
             }
 

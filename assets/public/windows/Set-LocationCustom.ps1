@@ -6,10 +6,10 @@ function Set-LocationCustom {
     .DESCRIPTION
         A version of Set-Location that runs Get-ChildItem afterwards. It resolves path, makes it the
         current location, and lists everything in it, including hidden items. Writes an error if the
-        path doesn't exist.
+        path doesn't exist. It does the same as Set-LocationAndList, which cd is an alias for.
 
     .PARAMETER path
-        The folder to change to. Accepts pipeline input. The default is the current folder.
+        The folder to change to. Accepts pipeline input. The default is your home folder.
 
     .EXAMPLE
         Set-LocationCustom -path "$HOME\Documents"
@@ -28,15 +28,9 @@ function Set-LocationCustom {
             Mandatory = $false,
             ValueFromPipeline = $true
         )]
-        [string]$path = "."
+        [string]$path = $HOME
     )
     process {
-        if (Test-Path $path) {
-            $path = Resolve-Path $path
-            Set-Location $path
-            Get-ChildItem -Path $path -Force
-        } else {
-            Write-Error "Could not find path $path"
-        }
+        Set-LocationAndList -path $path
     }
 }
