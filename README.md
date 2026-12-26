@@ -184,6 +184,7 @@ PSScriptAnalyzerSettings.psd1  Lint settings that enforce STYLE.md.
 .editorconfig               Editor indentation and line-ending defaults.
 .markdownlint.json          Markdown lint settings that enforce STYLE.md's documentation rules.
 LICENSE                     Which license covers which files (see License below).
+tests/                      Pester tests and the lint script that CI runs.
 licenses/                   Full GPL-3.0 and LGPL-3.0 texts for the upstream files that use them.
 assets/
   config/

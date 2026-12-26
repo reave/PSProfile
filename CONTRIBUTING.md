@@ -15,7 +15,23 @@ needs to keep working on each platform it supports.
 - Run PSScriptAnalyzer with [`PSScriptAnalyzerSettings.psd1`](PSScriptAnalyzerSettings.psd1), as
   described in [Linting](STYLE.md#linting). New and changed code should add no new warnings.
 - Lint Markdown with [`.markdownlint.json`](.markdownlint.json). Lines wrap at 100 columns.
+- Run the tests, and add a test for what you change. See [Testing](#testing).
 - Load the profile in Windows PowerShell 5.1 and in PowerShell 7 before you open a pull request.
+
+## Testing
+
+The tests are in `tests/` and use Pester 5. They work on a copy of the repository, so they never touch
+your installed profile.
+
+```powershell
+Install-Module -Name Pester -RequiredVersion 5.9.1 -Scope CurrentUser -Force -SkipPublisherCheck
+./tests/Invoke-Test.ps1
+./tests/Invoke-Lint.ps1
+```
+
+GitHub Actions runs both on every pull request: the tests on Windows PowerShell 5.1 and on
+PowerShell 7 on Windows, macOS and Linux, and the linter on Linux. Lint errors fail the run, and
+warnings are listed.
 
 ## Versioning
 
