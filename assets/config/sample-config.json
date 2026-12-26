@@ -1,11 +1,11 @@
 {
     "name": "PSProfile Config",
-    "version": "1.0.0.0",
+    "version": "2.0.0.0",
     "settings": {
         "MaximumHistoryCount": 8192,
         "ErrorView": "ConciseView",
         "StrictModeVersion": "Latest",
-        "ModuleAutoLoadingPreference": "None",
+        "ModuleAutoLoadingPreference": "All",
         "TelemetryOptOut": true,
         "OneDrivePath": "",
         "PoshTheme": "M365Princess",
@@ -22,7 +22,6 @@
         "DefaultParameterValues": {
             "Export-Csv:NoTypeInformation": true,
             "ConvertTo-Csv:NoTypeInformation": true,
-            "*-PSDrive:PSProvider": "FileSystem",
             "Get-Help:Detailed": true,
             "Get-Weather:APIKey": ""
         },
@@ -59,12 +58,6 @@
             "Description": "PowerShell module to add file icons to terminal based on file extension",
             "PSVersionMajor": "5",
             "OS": "All"
-        },
-        {
-            "Name": "Microsoft.PowerShell.LocalAccounts",
-            "Description": "Built-in local user and group cmdlets (Get-LocalUser, Get-LocalGroup, Get-LocalGroupMember). Imported here because module autoloading is off by default",
-            "PSVersionMajor": "5",
-            "OS": "Windows"
         },
         {
             "Name": "Microsoft.WinGet.CommandNotFound",

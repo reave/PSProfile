@@ -596,11 +596,12 @@ Set-PSReadLineKeyHandler -Key Alt+a `
     $cursor = $null
     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$ast, [ref]$null, [ref]$null, [ref]$cursor)
 
-    $asts = @($ast.FindAll({
-            $args[0] -is [System.Management.Automation.Language.ExpressionAst] -and
-            $args[0].Parent -is [System.Management.Automation.Language.CommandAst] -and
-            $args[0].Extent.StartOffset -ne $args[0].Parent.Extent.StartOffset
-        }, $true))
+    $isArgument = {
+        $args[0] -is [System.Management.Automation.Language.ExpressionAst] -and
+        $args[0].Parent -is [System.Management.Automation.Language.CommandAst] -and
+        $args[0].Extent.StartOffset -ne $args[0].Parent.Extent.StartOffset
+    }
+    $asts = @($ast.FindAll($isArgument, $true))
 
     if ($asts.Count -eq 0 -or ($null -ne $arg -and $arg -notin 1..$asts.Count)) {
         [Microsoft.PowerShell.PSConsoleReadLine]::Ding()

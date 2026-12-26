@@ -15,8 +15,9 @@ This is the only supported install path. It works on Windows PowerShell 5.1, Pow
 1. Installs (or updates) this repo to `~/.config/powershell/PSProfile` — via `git clone`/`git pull` if git is available, otherwise a zip download from GitHub. Safe to re-run any time to update.
 2. Creates a personal `assets/config/config.json` from `assets/config/sample-config.json`, but only if one doesn't already exist. Re-running never touches a config you've already customized.
 3. Points `$PROFILE.CurrentUserAllHosts` at the installed `profile.ps1`. If you already have a profile, it's backed up (`<profile>.bak-<timestamp>`) and its original content is preserved, appended below the new dot-source line — nothing is discarded.
+4. Installs the [modules](#modules) and [packages](#packages) your config lists, by running `Install-ProfileDependency`, and caches completions for the tools you already have. Add `-SkipDependency` to leave this out.
 
-It does **not** install oh-my-posh, Terminal-Icons, or any packages itself. `profile.ps1` handles that on its own the first time it loads, based on your config (see [Modules](#modules) and [Packages](#packages) below).
+Loading the profile never installs anything. If something in your config is missing, an interactive shell says so and points to `Install-ProfileDependency`. oh-my-posh isn't in the sample config, so install it yourself if you want a prompt theme.
 
 ### Custom install path or branch
 
@@ -93,7 +94,7 @@ All of the above except `PoshTheme`'s theming behavior and the `Modules`/`Packag
 | `PredictionViewStyle` | string | e.g. `"ListView"`. |
 | `EditMode` | string | `"Windows"` or `"Emacs"`. |
 | `HistorySearchArrowKeys` | bool | Up/Down arrow search history by the text already typed. |
-| `FilterSecretsFromHistory` | bool | Excludes any line matching `(?i)(password\|secret\|token\|apikey\|connectionstring)` from PSReadLine's on-disk history file. Doesn't stop the command from running — just keeps it out of plaintext history. |
+| `FilterSecretsFromHistory` | bool | Keeps command lines that look like they contain a secret out of PSReadLine's on-disk history file: known token formats, bearer tokens, URLs with a password, and values typed after names such as `password`, `token` or `API_KEY`. With PSReadLine 2.1 or later the line stays available in the current session. The command still runs. |
 | `Colors` | object | Arbitrary PSReadLine color table (`Command`, `String`, `Keyword`, etc. — any key `Set-PSReadLineOption -Colors` accepts). |
 
 `EditMode` is applied first, because changing it resets every key binding, and then the key handlers in `history.ps1` are bound. A setting the installed PSReadLine or the host doesn't support is skipped. The whole block, including the key handlers, only runs in interactive sessions (see [Interactive-only behavior](#interactive-only-behavior)).
@@ -117,7 +118,7 @@ Applied via `New-Alias -Force`. Keep in mind PowerShell resolves existing aliase
 }
 ```
 
-Each entry is installed (`Install-Module -Scope CurrentUser -Force`) and imported if not already present. `OS` is `"Windows"`, `"MacOS"`, `"Linux"`, `"All"`, or a comma-separated combination (e.g. `"Windows,MacOS"`). `PSVersionMajor` is a **minimum** PowerShell major version — the entry is skipped if `$PSVersionTable.PSVersion.Major` is lower. `PSVersionMajorMax` is the inverse — a **maximum** PowerShell major version, for a module that stops working on newer PowerShell (for example, one that only supports Windows PowerShell 5.1). The two can be combined to bound a module to a specific range.
+Each installed entry is imported when the profile loads. `Install-ProfileDependency` installs the missing ones (`Install-Module -Scope CurrentUser -Force`). `OS` is `"Windows"`, `"MacOS"`, `"Linux"`, `"All"`, or a comma-separated combination (e.g. `"Windows,MacOS"`). `PSVersionMajor` is a **minimum** PowerShell major version — the entry is skipped if `$PSVersionTable.PSVersion.Major` is lower. `PSVersionMajorMax` is the inverse — a **maximum** PowerShell major version, for a module that stops working on newer PowerShell (for example, one that only supports Windows PowerShell 5.1). The two can be combined to bound a module to a specific range.
 
 ### `Packages`
 
@@ -127,9 +128,9 @@ Each entry is installed (`Install-Module -Scope CurrentUser -Force`) and importe
 
 Supports `winget`, `brew`, `apt`, `yum` (or `dnf`), and `pacman`. Unlike `Modules`, there's no `OS` field — each entry only acts if its package manager's command is actually present on the machine, so one config's `Packages` array can safely list an entry per manager and only the applicable ones fire. `Name` is the command used to check whether the package is already installed (`Get-Command`); `Id` is the identifier passed to the package manager.
 
-`apt`/`yum`/`pacman` require root. If not elevated, the entry is skipped with a warning instead of invoking `sudo` interactively — a password prompt there would hang profile load.
+`apt`/`yum`/`pacman` require root. If you're not root, `Install-ProfileDependency` skips the entry and shows the `sudo` command to run.
 
-The `winget` case imports `Microsoft.WinGet.Client` itself, lazily, right before calling `Install-WinGetPackage` — not eagerly in [Modules](#modules) — because once every configured package is already installed (the common case after first setup) this branch never runs, so there's no reason to pay that module's import cost on every session.
+Packages are only installed by `Install-ProfileDependency`, never while the profile loads. Add `-WhatIf` to see what it would install.
 
 ### `NativeCompletions`
 
@@ -260,7 +261,7 @@ Run `Get-Help <FunctionName> -Full` on anything below for parameters, examples, 
 
 ### File / data utilities (cross-platform)
 
-`Find-StringInFile` · `Update-StringInFile` · `Test-IsFileBinary` · `Get-IniContent` · `ConvertTo-Base64`/`ConvertFrom-Base64` · `Convert-ROT13`/`Convert-ROT47` · `ConvertTo-StringList` · `Get-ConsoleColor` · `Get-Time` · `Get-QuoteOfTheDay` · `Get-Weather` · `Resolve-Error` · `Update-Profile` (`git pull`s the install directory and reloads `$PROFILE` — see [Updating](#updating)) · `Update-ProfileConfig` (adds new settings from `sample-config.json` to your `config.json` — see [Keeping config.json up to date](#keeping-configjson-up-to-date)) · `Update-Completion` (regenerates cached [`NativeCompletions`](#nativecompletions) for whichever configured tools are installed)
+`Find-StringInFile` · `Update-StringInFile` · `Test-IsFileBinary` · `Get-IniContent` · `ConvertTo-Base64`/`ConvertFrom-Base64` · `Convert-ROT13`/`Convert-ROT47` · `ConvertTo-StringList` · `Get-ConsoleColor` · `Get-Time` · `Get-QuoteOfTheDay` · `Get-Weather` · `Resolve-Error` · `Install-ProfileDependency` (installs what `config.json` lists) · `Test-ProfileHealth` (checks the link, config, modules, packages, key handlers and load time, and shows how to fix each problem) · `Update-Profile` (`git pull`s the install directory and reloads `$PROFILE` — see [Updating](#updating)) · `Update-ProfileConfig` (adds new settings from `sample-config.json` to your `config.json` — see [Keeping config.json up to date](#keeping-configjson-up-to-date)) · `Update-Completion` (regenerates cached [`NativeCompletions`](#nativecompletions) for whichever configured tools are installed)
 
 ### File utilities (Windows-only)
 
@@ -278,7 +279,7 @@ The current version is the `version` in `assets/config/sample-config.json`. It's
 
 - PowerShell 5.1+ (Windows) or PowerShell 7+ (Windows/macOS/Linux). Some modules in `sample-config.json` require a minimum PowerShell version — see `PSVersionMajor` in [Modules](#modules).
 - `git` is recommended (for `setup.ps1`'s clone/pull path and easy updates) but not required — the installer falls back to a zip download.
-- Everything else (oh-my-posh, Terminal-Icons, winget/brew/apt/yum/pacman packages) is optional and self-installs from your `config.json` on first load, on whichever platforms actually support it. PSReadLine is optional too; older versions that don't support `-PredictionSource`/`-Colors` degrade gracefully (the whole `PSReadLine` config block is wrapped in a try/catch) rather than erroring.
+- Everything else (oh-my-posh, Terminal-Icons, winget/brew/apt/yum/pacman packages) is optional. `Install-ProfileDependency` installs what your `config.json` lists. PSReadLine is optional too; settings an older version doesn't support are skipped.
 
 ## Adding functions
 

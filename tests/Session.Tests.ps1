@@ -110,3 +110,49 @@ if (`$PSVersionTable.PSVersion.Major -ge 7) { cd - | Out-Null; (Get-Location).Pa
         $session.Output | Should -Be 'True', 'True'
     }
 }
+
+Describe 'Dependencies' {
+    BeforeAll {
+        $withMissing = Join-Path $TestDrive 'missing'
+        New-TestInstall -Path $withMissing -ConfigJson @'
+{ "version": "9.0.0.0", "settings": { "StrictModeVersion": "Latest" },
+  "Modules": [ { "Name": "PSProfileTestMissing", "OS": "All" }, { "Name": "WrongOs", "OS": "None" } ],
+  "Packages": [ { "Name": "psprofile-test", "Id": "psprofile-test", "Source": "nosuchmanager" } ] }
+'@
+    }
+
+    It 'installs nothing while the profile loads' {
+        $session = Invoke-ProfileSession -Path $withMissing -Before 'function Install-Module { throw "installed" }' `
+            -Script '[bool](Get-Module -Name PowerShellGet)'
+        $session.LoadErrors | Should -BeNullOrEmpty
+        $session.Output | Should -Be 'False'
+    }
+
+    It 'lists only the entries that apply here' {
+        $session = Invoke-ProfileSession -Path $withMissing -Script (
+            'Get-ProfileDependency | ForEach-Object { "$($_.Type) $($_.Name) $($_.Installed)" }')
+        $session.Output | Should -Be 'Module PSProfileTestMissing False'
+    }
+
+    It 'installs nothing with -WhatIf' {
+        $session = Invoke-ProfileSession -Path $withMissing -Script 'Install-ProfileDependency -WhatIf'
+        $session.Output | Should -BeNullOrEmpty
+    }
+
+    It 'Test-ProfileHealth reports the missing module' {
+        $session = Invoke-ProfileSession -Path $withMissing -Script (
+            'Test-ProfileHealth | ForEach-Object { "$($_.Check)|$($_.Status)|$($_.Fix)" }')
+        $session.Output | Should -Contain 'Config|OK|'
+        $session.Output | Should -Contain 'Config version|OK|'
+        $session.Output | Should -Contain 'Module PSProfileTestMissing|Warning|Install-ProfileDependency'
+        @($session.Output -match '^Load time\|').Count | Should -Be 1
+    }
+}
+
+Describe 'Sample defaults' {
+    It 'finds built-in commands and drives' {
+        $session = Invoke-ProfileSession -Path $install -Script (
+            '[bool](Get-Command -Name Expand-Archive -ErrorAction Ignore); (Get-PSDrive -Name Env).Name')
+        $session.Output | Should -Be 'True', 'Env'
+    }
+}
