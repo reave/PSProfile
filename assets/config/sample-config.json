@@ -1,6 +1,6 @@
 {
     "name": "PSProfile Config",
-    "version": "2.0.0.0",
+    "version": "2.0.1.0",
     "settings": {
         "MaximumHistoryCount": 8192,
         "ErrorView": "ConciseView",

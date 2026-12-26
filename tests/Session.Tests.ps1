@@ -156,3 +156,39 @@ Describe 'Sample defaults' {
         $session.Output | Should -Be 'True', 'Env'
     }
 }
+
+Describe 'Idle import' {
+    BeforeAll {
+        $idle = Join-Path $TestDrive 'idle'
+        New-TestInstall -Path $idle -ConfigJson @'
+{ "version": "9.0.0.0", "Modules": [ { "Name": "Microsoft.WinGet.CommandNotFound", "OS": "All" } ] }
+'@
+        $moduleRoot = Join-Path $TestDrive 'modules'
+        $moduleFolder = Join-Path $moduleRoot 'Microsoft.WinGet.CommandNotFound'
+        $null = New-Item -ItemType Directory -Path $moduleFolder -Force
+        Set-Content -Path (Join-Path $moduleFolder 'Microsoft.WinGet.CommandNotFound.psm1') -Value ''
+        $before = '$env:PSModulePath = ''{0}'' + [System.IO.Path]::PathSeparator + $env:PSModulePath' -f $moduleRoot
+        $countScript = @'
+@(Get-Module -Name Microsoft.WinGet.CommandNotFound).Count
+$null = New-Event -SourceIdentifier PowerShell.OnIdle
+Start-Sleep -Milliseconds 300
+@(Get-Module -Name Microsoft.WinGet.CommandNotFound).Count
+'@
+    }
+
+    It 'loads the WinGet suggestions after the profile in an interactive session' {
+        $folder = [System.IO.Path]::Combine($idle, 'assets', 'private', $osFolder)
+        $testFile = Join-Path $folder 'Test-InteractiveShell.ps1'
+        $original = Get-Content -Path $testFile -Raw
+        Set-Content -Path $testFile -Value 'function Test-InteractiveShell { $true }'
+        $session = Invoke-ProfileSession -Path $idle -Before $before -Script $countScript
+        Set-Content -Path $testFile -Value $original
+        $session.LoadErrors | Should -BeNullOrEmpty
+        $session.Output | Should -Be '0', '1'
+    }
+
+    It 'skips the WinGet suggestions in a non-interactive session' {
+        $session = Invoke-ProfileSession -Path $idle -Before $before -Script $countScript
+        $session.Output | Should -Be '0', '0'
+    }
+}
