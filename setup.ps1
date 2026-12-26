@@ -116,54 +116,6 @@ function Install-ViaZip {
     }
 }
 
-function Update-LegacyProfileReference {
-    <#
-    .SYNOPSIS
-        Rewrites dot-source lines that load profile2.0.ps1 so they load profile.ps1.
-    .DESCRIPTION
-        Only dot-source lines naming profile2.0.ps1 are changed; everything else in the file is
-        preserved byte for byte, in its original encoding. The file is backed up first.
-    .OUTPUTS
-        System.Boolean - $true if the file was migrated, $false if nothing needed changing.
-    #>
-    [CmdletBinding(SupportsShouldProcess)]
-    [OutputType([bool])]
-    param([Parameter(Mandatory)][string]$ProfilePath)
-
-    if (-not (Test-Path -Path $ProfilePath -PathType Leaf)) { return $false }
-
-    # The search and replacement are ASCII, so decode with a byte-transparent encoding (Latin-1)
-    # unless the file is UTF-16. Every byte outside the replaced text is written back unchanged,
-    # including any BOM.
-    $bytes = [System.IO.File]::ReadAllBytes($ProfilePath)
-    $preambleLength = 0
-    $encoding = [System.Text.Encoding]::GetEncoding(28591)
-    if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
-        $encoding = [System.Text.Encoding]::Unicode
-        $preambleLength = 2
-    } elseif ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
-        $encoding = [System.Text.Encoding]::BigEndianUnicode
-        $preambleLength = 2
-    }
-
-    $text = $encoding.GetString($bytes, $preambleLength, $bytes.Length - $preambleLength)
-    $pattern = '(?m)^(\s*\.\s+.*?)profile2\.0\.ps1'
-    if ($text -notmatch $pattern) { return $false }
-    if (-not $PSCmdlet.ShouldProcess($ProfilePath, 'Replace profile2.0.ps1 with profile.ps1')) { return $false }
-
-    $backupPath = "$ProfilePath.bak-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-    Write-SetupStep "Migrating $ProfilePath from profile2.0.ps1 to profile.ps1 (backup: $backupPath)"
-    Copy-Item -Path $ProfilePath -Destination $backupPath -Force
-
-    $body = $encoding.GetBytes([regex]::Replace($text, $pattern, '${1}profile.ps1'))
-    $stream = [System.IO.File]::Create($ProfilePath)
-    try {
-        $stream.Write($bytes, 0, $preambleLength)
-        $stream.Write($body, 0, $body.Length)
-    } finally { $stream.Dispose() }
-    return $true
-}
-
 try {
     $InstallPath = [System.IO.Path]::GetFullPath($InstallPath)
     $isGitRepo = Test-Path -Path (Join-Path $InstallPath '.git')
@@ -207,9 +159,6 @@ try {
             New-Item -ItemType Directory -Path $profileDir -Force | Out-Null
         }
 
-        # A rewritten profile already loads PSProfile, so it's never relinked (that would load it twice).
-        $migrated = Update-LegacyProfileReference -ProfilePath $profileTarget
-
         $existingContent = if (Test-Path -Path $profileTarget) { Get-Content -Path $profileTarget -Raw } else { $null }
 
         # A profile counts as linked if it has the marker, or (manual install) dot-sources this install's
@@ -227,9 +176,7 @@ try {
             }
         }
 
-        if ($migrated) {
-            Write-SetupStep "Profile at $profileTarget now loads profile.ps1"
-        } elseif ($existingContent -and ($existingContent.Contains($marker) -or $alreadyLoads)) {
+        if ($existingContent -and ($existingContent.Contains($marker) -or $alreadyLoads)) {
             Write-SetupStep "Profile at $profileTarget already links to PSProfile - leaving it alone"
         } else {
             if ($existingContent) {
@@ -291,6 +238,7 @@ $marker (https://github.com/reave/PSProfile) - edit assets/config/config.json in
                 if (-not (Test-Path -Path $path)) { return $null }
                 Get-Content -Path $path -Raw | ConvertFrom-Json
             }
+            . (Join-Path $InstallPath "assets\private\$osFolder\Import-GlobalScript.ps1")
             . $updateCompletionsScript
             Update-Completion
         }
