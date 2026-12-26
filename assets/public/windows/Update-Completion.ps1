@@ -63,7 +63,7 @@ function Update-Completion {
 
             $outPath = Join-Path $nativeDir "$($nc.Name).ps1"
             Set-Content -Path $outPath -Value $script -Force -Encoding utf8
-            . $outPath
+            Import-GlobalScript -Path $outPath
             Write-Information -MessageData "Updated completion: $($nc.Name)"
         } catch {
             Write-Error "Failed to generate completion for $($nc.Name): $_"
