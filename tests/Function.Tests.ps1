@@ -186,3 +186,32 @@ Describe 'Test-SensitiveLine' {
         Test-SensitiveLine -Line $Line | Should -BeFalse
     }
 }
+
+Describe 'Install-ProfileDependency' {
+    BeforeAll {
+        . (Join-Path $public 'Install-ProfileDependency.ps1')
+        function Get-ProfileDependency { $testDependency }
+        function winget { $global:LASTEXITCODE = $testExitCode }
+        $testDependency = [pscustomobject]@{
+            Type = 'Package'; Name = 'psprofile-test'; Id = 'Test.Id'; Source = 'winget'; Installed = $false
+        }
+        $testExitCode = 0
+    }
+
+    It 'returns <Status> when the package manager exits with <Code>' -ForEach @(
+        @{ Code = 0; Status = 'Installed'; Detail = '' }
+        @{ Code = 1; Status = 'Failed'; Detail = 'winget exited with code 1' }
+    ) {
+        $testExitCode = $Code
+        $result = @(Install-ProfileDependency -ErrorAction SilentlyContinue)
+        $result.Count | Should -Be 1
+        $result[0].Status | Should -Be $Status
+        $result[0].Detail | Should -Be $Detail
+    }
+
+    It 'leaves an installed package alone' {
+        $testDependency = $testDependency.PSObject.Copy()
+        $testDependency.Installed = $true
+        (Install-ProfileDependency).Status | Should -Be 'Present'
+    }
+}
