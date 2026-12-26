@@ -192,3 +192,96 @@ Start-Sleep -Milliseconds 300
         $session.Output | Should -Be '0', '0'
     }
 }
+
+Describe 'First-use loading' {
+    BeforeAll {
+        $lazy = Join-Path $TestDrive 'lazy'
+        New-TestInstall -Path $lazy
+        $folder = [System.IO.Path]::Combine($lazy, 'assets', 'private', $osFolder)
+        Set-Content -Path (Join-Path $folder 'Test-InteractiveShell.ps1') -Value 'function Test-InteractiveShell { $true }'
+        $publicFolder = [System.IO.Path]::Combine($lazy, 'assets', 'public', $osFolder)
+        Set-Content -Path (Join-Path $publicFolder 'Get-LazyTest.ps1') -Value @'
+function Get-LazyTest {
+    <# .SYNOPSIS
+        Tests loading. #>
+    [CmdletBinding(SupportsShouldProcess)]
+    param([Parameter(ValueFromPipeline)][string]$Text, [int[]]$Number, [switch]$Flag)
+    process { "$Text|$($Number -join ',')|$Flag|$WhatIfPreference|$($MyInvocation.MyCommand.Name)" }
+}
+'@
+        Set-Content -Path (Join-Path $publicFolder 'Get-WrongName.ps1') -Value 'function Get-OtherName { }'
+    }
+
+    It 'passes arguments on the first call: <Call>' -ForEach @(
+        @{ Call = "Get-LazyTest 'a b' 1, 2 -Flag"; Expected = 'a b|1,2|True|False|Get-LazyTest' }
+        @{ Call = "Get-LazyTest -Number 3 -Text x -WhatIf"; Expected = 'x|3|False|True|Get-LazyTest' }
+        @{ Call = 'Get-LazyTest -Flag:$false -Text:y'; Expected = 'y||False|False|Get-LazyTest' }
+        @{ Call = 'Get-LazyTest z -WhatIf:$false -Flag'; Expected = 'z||True|False|Get-LazyTest' }
+        @{ Call = "Get-LazyTest '-Flag' 5"; Expected = '-Flag|5|False|False|Get-LazyTest' }
+        @{ Call = "'p', 'q' | Get-LazyTest -Number 4"; Expected = 'p|4|False|False|Get-LazyTest', 'q|4|False|False|Get-LazyTest' }
+    ) {
+        $session = Invoke-ProfileSession -Path $lazy -Script $Call
+        $session.LoadErrors | Should -BeNullOrEmpty
+        $session.Output | Should -Be $Expected
+    }
+
+    It 'replaces the placeholder after the first call' {
+        $session = Invoke-ProfileSession -Path $lazy -Script @'
+(Get-Command -Name Get-LazyTest).Parameters.ContainsKey('Flag')
+$null = Get-LazyTest
+(Get-Command -Name Get-LazyTest).Parameters.ContainsKey('Flag')
+'@
+        $session.Output | Should -Be 'False', 'True'
+    }
+
+    It 'loads the rest while the prompt is idle, and keeps a function the user replaced' {
+        $session = Invoke-ProfileSession -Path $lazy -Script @'
+function Get-Time { 'mine' }
+for ($i = 0; $i -lt 60; $i++) { $null = New-Event -SourceIdentifier PowerShell.OnIdle }
+for ($i = 0; $i -lt 50 -and $PSProfileWaiting.Names.Count -gt 0; $i++) { Start-Sleep -Milliseconds 100 }
+$PSProfileWaiting.Names.Count
+(Get-ChildItem -Path function: | Where-Object { "$($_.ScriptBlock)" -eq $PSProfileWaiting.Placeholder }).Name
+Get-Time
+'@
+        # The file with the wrong function name keeps its placeholder, so calling it shows the problem.
+        $session.Output | Should -Be '0', 'Get-WrongName', 'mine'
+    }
+
+    It 'puts the placeholders back when the profile reloads' {
+        $session = Invoke-ProfileSession -Path $lazy -Script @'
+$null = Get-LazyTest
+Import-GlobalScript -Path (Join-Path $PSProfileRoot 'profile.ps1') 6>$null 3>$null
+(Get-Command -Name Get-LazyTest).Parameters.ContainsKey('Flag')
+Get-LazyTest again
+'@
+        $session.Output | Should -Be 'False', 'again||False|False|Get-LazyTest'
+    }
+
+    It 'says when a file does not define its function' {
+        $session = Invoke-ProfileSession -Path $lazy -Script 'try { Get-WrongName } catch { "$_" }'
+        $session.Output | Should -BeLike "*Get-WrongName.ps1 doesn't define a function named Get-WrongName."
+    }
+
+    It 'loads everything at once in a non-interactive session' {
+        $session = Invoke-ProfileSession -Path $install -Script '(Get-Command Get-RandomString).Parameters.ContainsKey("Length")'
+        $session.Output | Should -Be 'True'
+    }
+
+    It 'only waits with files that just define a function' {
+        $profileText = Get-Content -Path (Join-Path $repoRoot 'profile.ps1') -Raw
+        $loadNow = [regex]::Matches([regex]::Match($profileText, '(?m)^\$loadNow = (.*)$').Value, "'([^']+)'") |
+            ForEach-Object { $_.Groups[1].Value }
+        $files = Get-ChildItem -Path ([System.IO.Path]::Combine($repoRoot, 'assets', 'public')) -Recurse -Filter '*.ps1' |
+            Where-Object { $_.BaseName -notin $loadNow }
+        $other = foreach ($file in $files) {
+            $tokens = $null
+            $errors = $null
+            $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+            $functions = @($ast.EndBlock.Statements | Where-Object {
+                    $_ -is [System.Management.Automation.Language.FunctionDefinitionAst] })
+            $code = @($ast.EndBlock.Statements | Where-Object { $_ -notin $functions -and "$_" -notmatch 'alias:' })
+            if ($functions.Count -ne 1 -or $functions[0].Name -ne $file.BaseName -or $code.Count -gt 0) { $file.FullName }
+        }
+        $other | Should -BeNullOrEmpty
+    }
+}
