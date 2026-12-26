@@ -5,6 +5,13 @@ All notable changes to PSProfile are listed here. The format follows
 `version` in `assets/config/sample-config.json`, written as Major.Minor.Build.Revision so it
 casts to `[version]` in PowerShell.
 
+## 2.0.2.0 - 2026-12-25
+
+### Changed
+
+- In an interactive shell, each function in `assets/public` loads the first time you use it, and the
+  rest load while the prompt is idle. The prompt appears sooner.
+
 ## 2.0.1.0 - 2026-12-25
 
 ### Changed

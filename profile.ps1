@@ -319,13 +319,6 @@ Set-Variable -Name PSProfileRoot -Value $PSScriptRoot -Scope Global
 
 $OSFolder = if ($onWindows) { 'windows' } elseif ($onMacOS) { 'macos' } elseif ($onLinux) { 'linux' }
 
-#- Dot Source Public Functions (assets\public\<windows|macos|linux>\*.ps1)
-$functions = Get-ChildItem -Path "$PSScriptRoot\assets\public\$OSFolder\*.ps1" -ErrorAction SilentlyContinue
-foreach ($function in $functions) {
-    try { . $function.FullName }
-    catch { Write-Error -Message "Failed to import $($function.Name)" }
-}
-
 #- Dot Source Private Functions (assets\private\<windows|macos|linux>\*.ps1)
 #- history.ps1 binds keys rather than defining functions; the PSReadLine section below loads it.
 $functions = Get-ChildItem -Path "$PSScriptRoot\assets\private\$OSFolder\*.ps1" -ErrorAction SilentlyContinue |
@@ -334,12 +327,72 @@ foreach ($function in $functions) {
     try { . $function.FullName }
     catch { Write-Error -Message "Failed to import $($function.Name)" }
 }
+$IsInteractiveShell = Test-InteractiveShell
+
+#- Public Functions (assets\public\<windows|macos|linux>\*.ps1)
+#- Reading every file takes most of the load time, so an interactive shell gets placeholders. A
+#- placeholder loads its file the first time it runs, and the rest load a few at a time while the
+#- prompt is idle, so help and parameter completion work too.
+#- These files do more than define a function with the name of the file, so they always load now.
+$loadNow = 'Get-LocalAdministrator', 'head', 'pgrep', 'pkill', 'Set-LocationAndList', 'tail', 'unzip'
+$placeholder = {
+    $function = Import-ProfileFunction -Name $MyInvocation.MyCommand.Name
+    # Splatting $args turns -Confirm:$false into -Confirm $false, which means $true. Pass those by name.
+    $named = @{}
+    # PowerShell marks which strings in $args are parameter names, and adding them to a list loses the mark.
+    $others = @(for ($i = 0; $i -lt $args.Count; $i++) {
+            if ($args[$i] -is [string] -and $args[$i] -match '^-(\w+):$' -and $i + 1 -lt $args.Count) {
+                $named[$Matches[1]] = $args[++$i]
+            } else {
+                , $args[$i]
+            }
+        })
+    if ($MyInvocation.ExpectingInput) { $input | & $function @named @others } else { & $function @named @others }
+}
+$waiting = [System.Collections.Generic.Queue[string]]::new()
+$functions = Get-ChildItem -Path "$PSScriptRoot\assets\public\$OSFolder\*.ps1" -ErrorAction SilentlyContinue
+foreach ($function in $functions) {
+    if ($IsInteractiveShell -and $function.BaseName -notin $loadNow) {
+        # An alias would win over a function with the same name.
+        if (Test-Path -LiteralPath "alias:$($function.BaseName)") {
+            Remove-Item -LiteralPath "alias:$($function.BaseName)" -Force
+        }
+        Set-Item -LiteralPath "function:$($function.BaseName)" -Value $placeholder
+        $waiting.Enqueue($function.BaseName)
+        continue
+    }
+    try { . $function.FullName }
+    catch { Write-Error -Message "Failed to import $($function.Name)" }
+}
+if ($waiting.Count -gt 0) {
+    # An engine event's action can't see MessageData or the variables here, so share these globally.
+    $waitingState = @{ Names = $waiting; Placeholder = "$placeholder" }
+    Set-Variable -Name PSProfileWaiting -Value $waitingState -Scope Global
+    $idleParams = @{
+        SourceIdentifier = 'PowerShell.OnIdle'
+        SupportEvent = $true
+        Action = {
+            $waiting = $PSProfileWaiting.Names
+            for ($i = 0; $i -lt 4 -and $waiting.Count -gt 0; $i++) {
+                $name = $waiting.Dequeue()
+                $current = Get-Item -LiteralPath "function:$name" -ErrorAction Ignore
+                # Leave a function alone once it has loaded, or when the user has replaced it.
+                if (-not $current -or "$($current.ScriptBlock)" -ne $PSProfileWaiting.Placeholder) { continue }
+                # A file that can't load reports its error when the function runs.
+                try { $null = Import-ProfileFunction -Name $name } catch { continue }
+            }
+            if ($waiting.Count -eq 0) {
+                Unregister-Event -SubscriptionId $EventSubscriber.SubscriptionId -Force
+            }
+        }
+    }
+    Register-EngineEvent @idleParams
+}
 
 # Module autoloading may be off, and the version banner uses Get-ExecutionPolicy from this module.
 Import-Module -Name Microsoft.PowerShell.Security -ErrorAction SilentlyContinue
 Enable-Tls12
 Initialize-HomebrewPath
-$IsInteractiveShell = Test-InteractiveShell
 
 #---------------------------------------------------------------
 # Document Roots

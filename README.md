@@ -283,11 +283,12 @@ The current version is the `version` in `assets/config/sample-config.json`. It's
 
 ## Adding functions
 
-1. Drop a `.ps1` file with one function per file into `assets/public/<os>/` (user-callable) or `assets/private/<os>/` (profile-internal). Use the OS folder(s) it actually depends on — see [Why functions are split by OS](#why-functions-are-split-by-os).
+1. Drop a `.ps1` file with one function per file, named after the function, into `assets/public/<os>/` (user-callable) or `assets/private/<os>/` (profile-internal). Use the OS folder(s) it actually depends on — see [Why functions are split by OS](#why-functions-are-split-by-os).
 2. Write comment-based help (`.SYNOPSIS`, a description of each parameter, and at least one `.EXAMPLE`) as the first lines inside the function, so it can't come loose from the `function` keyword. Existing functions with help directly above `function` still work; leave them as they are unless you're rewriting the function.
 3. If the function name might collide with a built-in alias (e.g. `gc`/`Get-Content`, `cd`/`Set-Location`), remove the alias first: `Remove-Item -Path "alias:\<name>" -Force -ErrorAction SilentlyContinue`. PowerShell resolves aliases *before* functions of the same name, so without this the function would silently never run.
 4. If it's cross-platform, copy the identical file into all three `windows`/`macos`/`linux` folders — `profile.ps1` only loads the one matching the running OS, so there's no runtime cost to the duplication.
-5. Follow [STYLE.md](STYLE.md) for code style and practices, and run PSScriptAnalyzer with the repository's [`PSScriptAnalyzerSettings.psd1`](PSScriptAnalyzerSettings.psd1) before committing (VS Code's PowerShell extension does this automatically).
+5. An interactive shell loads a public function the first time it runs, or while the prompt is idle. If the file does anything besides define its function and remove an alias, add its name to `$loadNow` in `profile.ps1` so it always loads at startup.
+6. Follow [STYLE.md](STYLE.md) for code style and practices, and run PSScriptAnalyzer with the repository's [`PSScriptAnalyzerSettings.psd1`](PSScriptAnalyzerSettings.psd1) before committing (VS Code's PowerShell extension does this automatically).
 
 ## Credits
 

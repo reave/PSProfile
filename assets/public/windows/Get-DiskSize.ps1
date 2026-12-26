@@ -121,6 +121,3 @@ function Get-DiskSize {
         }
     }
 }
-
-# Export function for dot-sourcing or module use
-Set-Item -Path Function:\Get-DiskSize -Value (Get-Command Get-DiskSize).ScriptBlock -Force
